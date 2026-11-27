@@ -46,8 +46,10 @@ REGARDLESS of how large the burst was. Measured in this module:
 Two consequences, both stronger than the original claim:
 
 1. **The late tail is a clean, burst-size-independent measurement of tau_trap.**
-   Willow's 369 +/- 6 us IS its trapping time. That is a materials-stack
-   property.
+   (Written when Willow was thought to be trap-dominated, reading its
+   369 +/- 6 us as a trapping time. Superseded: Willow has no traps and decays
+   by recombination, see the header and `recovery_google2025.py`. The point
+   stands for devices that do have traps.)
 2. **The initial QP density lives only in the EARLY decay**, where recombination
    leaves a faster, less exponential signature. So burst SIZE is readable from
    recovery data, but only from roughly the first tens of microseconds.

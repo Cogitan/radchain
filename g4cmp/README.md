@@ -103,6 +103,7 @@ sweep over pitch produces identical kernels and reads like a physics result.
 
 | exit | condition |
 |---|---|
+| 2 | not exactly seven arguments, or a tag that is empty or not letters, digits, `.`, `_`, `-` (checked before any folder is deleted) |
 | 3 | a `RAD_*` geometry variable is set but the detector library has no knobs |
 | 4 | `libG4cmp.so` resolves outside the `-1141` install |
 | 5 | no G4CMP macro at `RAD_BASE_MAC` (default: `g4cmp/base.mac`) |

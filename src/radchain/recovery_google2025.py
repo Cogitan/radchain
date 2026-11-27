@@ -5,7 +5,9 @@ WHAT WAS WRONG
 `qp_recovery.py` assumed a trapping-dominated exponential with the literature
 tau_0 = 438 ns. Google's gap-engineered Willow has NO traps and a measured
 recombination rate r = 1/(88 +/- 12 ns) (arXiv:2506.18228). Wrong regime, and a
-5x wrong constant. This module is the corrected layer.
+literature constant (tau_0 = 438 ns, defined for a different normalisation of the
+recombination term) in place of the measured rate. This module is the corrected
+layer.
 
 THEIR MODEL, QUOTED IN SYMBOLS
 ------------------------------

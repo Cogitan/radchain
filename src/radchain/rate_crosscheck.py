@@ -14,13 +14,23 @@ changed:
 That allows a rate test with NO free parameter left on the second device:
 
     Device 2 (sapphire, 55 keV threshold)  ->  implied incident gamma flux
+
+(The 55 keV threshold is the one device2_li2025 infers from the gamma-scatter
+spectrum. Its muon check cannot discriminate at that threshold, since every
+simulated muon deposits more, so the threshold is not independently tested.)
+
     Apply that SAME flux to device 1 (Si, 180 keV threshold, their number)
     ->  PREDICTED gamma burst rate on Willow, to compare with 41.4/hr measured
 
-And the muon side needs no flux inference at all, because the sea-level muon
-flux is a textbook constant (~1 per cm^2 per minute):
+The muon side uses an ASSUMED flux, the textbook sea-level ~1 per cm^2 per
+minute; Google's site flux is not published:
 
     P(muon deposit >= 180 keV in Si) x flux x area  ->  muon burst rate
+
+Li et al. measured 0.40 per cm^2 per minute at their site (device2_li2025), and
+with that flux every muon ratio below is 0.40 times as large (1.03x at 0.3 mm
+becomes 0.41x). So the muon channel's agreement, and the thickness it points
+to, rest on the flux assumption.
 
 NORMALISATION
 -------------
@@ -145,10 +155,11 @@ def joint_thickness_constraint(spectrum: str = "gamma-lines") -> dict:
     no crossing point. So the honest reading is not "gamma is 3.4x low" but
     "the two channels disagree, and a single number hid it".
 
-    WHICH CHANNEL WINS, and why it matters. The muon channel has NO free
-    parameter: the sea-level flux is a textbook constant and the die area is
-    known, so it pins the thickness at about 0.3 mm rather than agreeing there
-    by luck. Given that, the gamma shortfall is a FLUX difference, and its
+    WHICH CHANNEL WINS, and why it matters. The muon channel has one assumed
+    input, the sea-level flux (textbook ~1 per cm^2 per minute; Li et al.
+    measured 0.40 at their site, which would scale every muon ratio by 0.40).
+    With the textbook flux it points to about 0.3 mm; with 0.40 it would point
+    to a thicker die. Given that, the gamma shortfall is a FLUX difference, and its
     size is a prediction the chain now makes explicitly: Google's site would
     need about 3.4x the gamma flux inferred at Li et al.'s. Terrestrial gamma
     varies by more than that between buildings, so this is consistent -- but

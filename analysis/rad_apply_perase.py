@@ -43,7 +43,17 @@ LAYOUTS = ("A1", "A3", "B3", "V1", "S1")
 
 
 def perase_curve(tag: str):
-    r = json.load(open(os.path.join(HERE, "results", f"rad_pfail_{tag}.json")))
+    path = os.path.join(HERE, "results", f"rad_pfail_{tag}.json")
+    if not os.path.exists(path):
+        raise SystemExit(
+            f"no P_fail results at {path}. Make them with
+"
+            f"  python analysis/rad_pfail_physics.py --tag {tag} ...   (see the README, 'Data not in git')
+"
+            "or fetch the paper's with  python analysis/fetch_data.py  (doi:10.5281/zenodo.24412856;
+"
+            "they were made with a transport model not in this repository).")
+    r = json.load(open(path))
     ev = r["events"]
     E = np.array([e["e_keV"] for e in ev])
     fb = np.array([e["f_burst"] if e["f_burst"] is not None else 0.0 for e in ev])

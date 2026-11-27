@@ -43,3 +43,14 @@ def test_threshold_for_efficiency_is_a_percentile():
     assert D.threshold_for_efficiency(spec, 1.0, 1000) == 0.0
 
 
+
+
+def test_threshold_below_every_muon_deposit_is_not_a_pass(capsys):
+    """A threshold under the lowest simulated muon deposit predicts 100% whatever the
+    chain does, so the check must not print PASS for it."""
+    from radchain import device2_li2025 as d2
+    d2._main()
+    out = capsys.readouterr().out
+    for line in out.splitlines():
+        if "PREDICTED muon parity efficiency 100.0%" in line:
+            assert "PASS" not in line, line

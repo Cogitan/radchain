@@ -208,15 +208,21 @@ def one_event(args):
     segs = segments(df0, conv, echo)
     if not segs:
         return {"i": i, "e_keV": e_kev, "x0": x0, "y0": y0, "rounds": 0,
-                "p_fail": 0.0, "f_burst": None, "f_base": None,
+                "p_fail": 0.0, "p_fail_raw": 0.0, "p_fail_se": 0.0,
+                "f_burst": None, "f_base": None,
                 "peak_khz": float(df0.max() / 1e3)}
     circ, rounds = burst_circuit(d, segs, q_index)
     base = base_circuit(d, rounds)
     fb = logical_fail(circ, base, shots, seed)
     f0 = logical_fail(base, base, shots, seed + 1)
-    pf = max(0.0, (fb - f0) / (1.0 - f0)) if f0 < 1 else 0.0
+    # The burst and base runs are independent samples, so the difference carries
+    # the shot noise of both. "p_fail" is clipped at 0 (kept for older readers);
+    # averages must use "p_fail_raw", or they are biased upward.
+    raw = (fb - f0) / (1.0 - f0) if f0 < 1 else 0.0
+    se = (np.sqrt((fb * (1 - fb) + f0 * (1 - f0)) / shots) / (1.0 - f0)) if f0 < 1 else 0.0
     return {"i": i, "e_keV": e_kev, "x0": x0, "y0": y0, "rounds": rounds,
-            "p_fail": pf, "f_burst": fb, "f_base": f0,
+            "p_fail": max(0.0, raw), "p_fail_raw": float(raw), "p_fail_se": float(se),
+            "f_burst": fb, "f_base": f0,
             "peak_khz": float(df0.max() / 1e3),
             "n_over_1MHz": int((df0 > 1e6).sum())}
 
@@ -321,16 +327,27 @@ def main():
     with open(tmp, "w") as fh:
         json.dump(out, fh, indent=1)
     os.replace(tmp, path)
-    # summary: P_erase in log-E bins
+    # summary: P_fail in log-E bins, UNCLIPPED means with standard errors
     E = np.array([r["e_keV"] for r in rows])
-    P = np.array([r["p_fail"] for r in rows])
+    P = np.array([r["p_fail_raw"] for r in rows])
+    S = np.array([r["p_fail_se"] for r in rows])
+    R = np.array([r["rounds"] for r in rows])
+    F0 = np.array([r["f_base"] for r in rows if r["f_base"] is not None])
     edges = np.geomspace(30, 5000, 9)
     print(f"\n{tag}: {path}")
+    if len(F0):
+        print(f"  base error alone fails {np.median(F0):.1%} of shots over the window (median); "
+              f"typical shot-noise SE per event {np.median(S[S > 0]) if (S > 0).any() else 0:.3f}")
     for lo, hi in zip(edges[:-1], edges[1:]):
         m = (E >= lo) & (E < hi)
         if m.any():
-            print(f"  E {lo:7.0f}-{hi:7.0f} keV: n {m.sum():3d}  mean P_fail "
-                  f"{P[m].mean():.3f}  (max {P[m].max():.3f})")
+            n = int(m.sum())
+            se = (P[m].std(ddof=1) / np.sqrt(n)) if n > 1 else S[m][0]
+            quiet = int((R[m] == 0).sum())
+            extra = f"; {quiet} with no burst above threshold, P_fail 0" if quiet else ""
+            print(f"  E {lo:7.0f}-{hi:7.0f} keV: n {n:3d}  mean P_fail {P[m].mean():+.3f} "
+                  f"+- {se:.3f}  (unclipped; SE over strikes{extra})")
+    print("  A mean within about 2 SE of 0 is not resolved; more shots or a larger d narrow it.")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,16 @@
 #
 # G4LATTICEDATA must be set explicitly; g4cmp_env.sh was not reliable.
 set -e
+if [ "$#" -ne 7 ]; then
+  echo "usage: l3_kernel_job.sh <tag> <x_mm> <y_mm> <z_mm> <energy_eV> <n_primaries> <seed>" >&2
+  exit 2
+fi
 TAG=$1; X=$2; Y=$3; Z=$4; E=$5; N=$6; SEED=$7
+# The tag names a folder that is deleted and recreated below: refuse anything
+# that is empty or could point outside $ROOT/jobs.
+case "$TAG" in
+  ""|.|..|*[!A-Za-z0-9._-]*) echo "FATAL: unsafe tag '$TAG' (letters, digits, . _ - only)" >&2; exit 2 ;;
+esac
 ROOT=${RAD_ROOT:-$HOME/rad/kernel}
 BASE_MAC=${RAD_BASE_MAC:-$ROOT/base.mac}
 [ -n "${RAD_BASE_MAC:-}" ] || [ -f "$BASE_MAC" ] || BASE_MAC="$(cd "$(dirname "$0")" && pwd)/base.mac"

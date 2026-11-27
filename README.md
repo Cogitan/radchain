@@ -52,9 +52,13 @@ or, to run the tests, the analysis scripts and the sweeps, from a clone:
 git clone https://github.com/Cogitan/radchain && cd radchain
 pip install -e ".[analysis,test]"
 pytest
-python -m radchain.qubit_footprint          # Willow-class footprint on G4CMP kernels (~5 min)
-python analysis/rad_pfail_physics.py --d 5 --events 50 --shots 500 --workers 4   # ~6 min
+python -m radchain.qubit_footprint          # Willow-class footprint on G4CMP kernels (~2 min)
+python analysis/rad_pfail_physics.py --d 5 --events 50 --shots 500 --workers 4   # a few minutes
 ```
+
+The P_fail script prints unclipped bin means with standard errors and the share of
+shots that the base error alone fails over the window; at d = 5 and 500 shots that
+share is large, so small P_fail values are not resolved.
 
 In the footprint table, the last column names the fixed band(s) a row fails
 ("size", "large", "both"), or PASS. The bands are set in `qubit_footprint.py`; the
@@ -145,7 +149,9 @@ it is not part of this repository.
 
 The per-event Geant4 deposit files used by the erasure and code-block analysis
 (about 1.3 GB, `bench/rad_data/` in the data record of the paper below) are not
-in git. Copy them to `analysis/rad_data/` for the analysis scripts. The sweep
+in git. `python analysis/fetch_data.py` downloads the record (280 MB), checks it and
+unpacks them into `analysis/rad_data/`, with the paper's P_fail results in
+`analysis/results/`. The sweep
 scripts take `RADCHAIN_REPO` (this repository), `RADCHAIN_DATA` (where to write
 deposits) and `RADCHAIN_PY` (a Python with `geant4_pybind`).
 
@@ -154,8 +160,8 @@ deposits) and `RADCHAIN_PY` (a Python with `geant4_pybind`).
 `analysis/results/rad_pfail_<tag>.json` for tags `d7_conv0.25_echo`,
 `d7_conv0.5_echo`, `d7_conv1.0_echo` and `d7_conv0.5_noecho` (plus d5/d11 for
 `--distance`). Produce them with `rad_pfail_physics.py --d 7 --conv ... [--noecho]`
-(hours each at the default 150 events x 1000 shots), or copy the paper's from
-`bench/results/` in the data record. The paper's were made with Cogitan's own
+(hours each at the default 150 events x 1000 shots), or use the paper's, which
+`analysis/fetch_data.py` puts in place. The paper's were made with Cogitan's own
 transport model, which is not in this repository, so they will not match runs
 on the shipped backend.
 
@@ -169,7 +175,11 @@ on the shipped backend.
 
 ## Status
 
-1.0.1 (1.0.0 plus citation files for Zenodo). The interfaces above (`phonon.get_backend`, `film_hits`,
+1.0.2: fixes from an independent review, no change to the kernels, the footprint or
+K. The P_fail summary prints unclipped means with standard errors; the device-2 check
+no longer passes a threshold that cannot fail; the job script refuses missing or unsafe
+arguments; `analysis/fetch_data.py`; matplotlib dropped from `[analysis]`. 1.0.1 added
+the citation files. The interfaces above (`phonon.get_backend`, `film_hits`,
 `register_backend`, the `radchain.phonon_backends` entry point) are kept stable
 within 1.x. The limits listed above are open questions, not bugs scheduled for a
 fix.
