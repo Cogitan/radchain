@@ -46,12 +46,9 @@ def perase_curve(tag: str):
     path = os.path.join(HERE, "results", f"rad_pfail_{tag}.json")
     if not os.path.exists(path):
         raise SystemExit(
-            f"no P_fail results at {path}. Make them with
-"
-            f"  python analysis/rad_pfail_physics.py --tag {tag} ...   (see the README, 'Data not in git')
-"
-            "or fetch the paper's with  python analysis/fetch_data.py  (doi:10.5281/zenodo.24412856;
-"
+            f"no P_fail results at {path}. Make them with\n"
+            "  python analysis/rad_pfail_physics.py  (the README, 'Data not in git', gives the arguments)\n"
+            "or fetch the paper's with  python analysis/fetch_data.py  (doi:10.5281/zenodo.24412856;\n"
             "they were made with a transport model not in this repository).")
     r = json.load(open(path))
     ev = r["events"]

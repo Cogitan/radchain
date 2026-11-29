@@ -8,3 +8,4 @@ dist/
 analysis/rad_data/
 analysis/results/
 *.tmp
+analysis/cross-chip-radiation-erasures-data.zip*

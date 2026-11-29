@@ -219,7 +219,10 @@ def one_event(args):
     # the shot noise of both. "p_fail" is clipped at 0 (kept for older readers);
     # averages must use "p_fail_raw", or they are biased upward.
     raw = (fb - f0) / (1.0 - f0) if f0 < 1 else 0.0
-    se = (np.sqrt((fb * (1 - fb) + f0 * (1 - f0)) / shots) / (1.0 - f0)) if f0 < 1 else 0.0
+    # delta method: d/dfb = 1/(1-f0), d/df0 = -(1-fb)/(1-f0)^2
+    se = (np.sqrt(fb * (1 - fb) / shots / (1.0 - f0) ** 2
+                  + f0 * (1 - f0) / shots * (1.0 - fb) ** 2 / (1.0 - f0) ** 4)
+          if f0 < 1 else 0.0)
     return {"i": i, "e_keV": e_kev, "x0": x0, "y0": y0, "rounds": rounds,
             "p_fail": max(0.0, raw), "p_fail_raw": float(raw), "p_fail_se": float(se),
             "f_burst": fb, "f_base": f0,
@@ -342,11 +345,13 @@ def main():
         m = (E >= lo) & (E < hi)
         if m.any():
             n = int(m.sum())
-            se = (P[m].std(ddof=1) / np.sqrt(n)) if n > 1 else S[m][0]
+            shot = float(np.sqrt(np.sum(S[m] ** 2)) / n)          # shot noise of the mean
+            strike = float(P[m].std(ddof=1) / np.sqrt(n)) if n > 1 else 0.0
+            se = max(shot, strike)
             quiet = int((R[m] == 0).sum())
             extra = f"; {quiet} with no burst above threshold, P_fail 0" if quiet else ""
             print(f"  E {lo:7.0f}-{hi:7.0f} keV: n {n:3d}  mean P_fail {P[m].mean():+.3f} "
-                  f"+- {se:.3f}  (unclipped; SE over strikes{extra})")
+                  f"+- {se:.3f}  (unclipped; SE = larger of strike spread and shot noise{extra})")
     print("  A mean within about 2 SE of 0 is not resolved; more shots or a larger d narrow it.")
 
 

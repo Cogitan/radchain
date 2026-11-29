@@ -83,6 +83,7 @@ def main() -> None:
     ap.add_argument("--dest", default=HERE, help="folder to unpack into (default: analysis/)")
     ap.add_argument("--keep-zip", action="store_true", help="keep the downloaded zip")
     a = ap.parse_args()
+    os.makedirs(a.dest, exist_ok=True)
     path = a.zip or os.path.join(a.dest, NAME)
     if not a.zip and not os.path.exists(path):
         download(path)

@@ -28,7 +28,7 @@ minute; Google's site flux is not published:
     P(muon deposit >= 180 keV in Si) x flux x area  ->  muon burst rate
 
 Li et al. measured 0.40 per cm^2 per minute at their site (device2_li2025), and
-with that flux every muon ratio below is 0.40 times as large (1.03x at 0.3 mm
+with that flux every muon ratio below is 0.40 times as large (1.02x at 0.3 mm
 becomes 0.41x). So the muon channel's agreement, and the thickness it points
 to, rest on the flux assumption.
 
@@ -147,7 +147,7 @@ def joint_thickness_constraint(spectrum: str = "gamma-lines") -> dict:
     assumption was never tested against both channels at once:
 
         thickness   muon ratio   gamma ratio
-        0.300 mm       1.03x        0.29x
+        0.300 mm       1.02x        0.29x
         0.500 mm       3.86x        0.70x
         0.725 mm       6.05x        1.23x
 
@@ -159,9 +159,11 @@ def joint_thickness_constraint(spectrum: str = "gamma-lines") -> dict:
     input, the sea-level flux (textbook ~1 per cm^2 per minute; Li et al.
     measured 0.40 at their site, which would scale every muon ratio by 0.40).
     With the textbook flux it points to about 0.3 mm; with 0.40 it would point
-    to a thicker die. Given that, the gamma shortfall is a FLUX difference, and its
-    size is a prediction the chain now makes explicitly: Google's site would
-    need about 3.4x the gamma flux inferred at Li et al.'s. Terrestrial gamma
+    to a thicker die (its ratio crosses 1 between 0.3 and 0.5 mm). If the muon
+    channel is right, the gamma shortfall is a FLUX difference: with the textbook
+    flux Google's site would need about 3.4x the gamma flux inferred at Li et
+    al.'s, and with 0.40 between about 1.4x and 3.4x, depending on where the muon
+    ratio crosses 1. Terrestrial gamma
     varies by more than that between buildings, so this is consistent -- but
     it is an inference about someone else's building, and it must be presented as
     one and not as a validated rate.
@@ -181,13 +183,16 @@ def joint_thickness_constraint(spectrum: str = "gamma-lines") -> dict:
             "muon_satisfiable": mu_ok, "gamma_satisfiable": ga_ok,
             "compatible_thicknesses_mm": both,
             "consistent": bool(both),
-            "thickness_pinned_by": ("muon: sea-level flux is a textbook "
-                                    "constant and the die area is known, so "
-                                    "this channel has no free parameter"),
+            "thickness_pinned_by": ("muon, under an ASSUMED sea-level flux of "
+                                    f"{MUON_FLUX_PER_CM2_PER_MIN:g} per cm^2 per minute "
+                                    "(Google's site flux is not published; Li et "
+                                    "al. measured 0.40 at theirs)"),
             "implied_gamma_flux_scaling": 1.0 / thin["gamma_ratio"],
-            "note": ("no single thickness satisfies both channels; the muon "
-                     "channel pins the thickness and the gamma shortfall is "
-                     "therefore a site flux difference, not a model error")}
+            "note": ("no single thickness satisfies both channels. If the muon "
+                     "channel and its assumed flux are right, it fixes the "
+                     "thickness and the gamma shortfall is a site flux "
+                     "difference; implied_gamma_flux_scaling is for the "
+                     "thinnest cached die")}
 
 
 def _main() -> None:
@@ -195,7 +200,7 @@ def _main() -> None:
     print("RATE CROSS-CHECK — device 2 fixes the gamma flux, device 1 is predicted")
     print("=" * 76)
 
-    # ---- muons on device 1, no free parameter at all
+    # ---- muons on device 1, at the assumed sea-level flux
     for t in ("0.3", "0.5"):
         p = detect_fraction(str(_data.ENV / f"muon_{t}.json"), D1_THRESHOLD_KEV)
         pred = p * MUON_FLUX_PER_CM2_PER_MIN * 60.0 * D1_AREA_CM2

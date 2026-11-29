@@ -84,9 +84,10 @@ from dataclasses import dataclass
 import numpy as np
 
 #: Characteristic electron-phonon time. Aluminium, standard LITERATURE value.
-#: WARNING 2026-09-16: 5x off a real device. Google MEASURED r = 88 +/- 12 ns on
-#: gap-engineered Willow (arXiv:2506.18228). Prefer TAU_RECOMB_WILLOW_S for any
-#: comparison to that device. Kept only so the error stays visible.
+#: Not Willow's value: Google MEASURED a recombination rate r = 1/(88 +/- 12 ns)
+#: on gap-engineered Willow (arXiv:2506.18228), defined for a different
+#: normalisation of the recombination term, so the two numbers are not directly
+#: comparable. Prefer TAU_RECOMB_WILLOW_S for any comparison to that device.
 TAU_0_AL_S = 438e-9
 
 #: MEASURED recombination time on gap-engineered Willow, arXiv:2506.18228.

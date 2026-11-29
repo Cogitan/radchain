@@ -153,7 +153,7 @@ def _main() -> None:
             best = fraction_above(gam, e_blunt) / len(gam)
             verdict = (f"FAIL: the ratio is unreachable. This spectrum's floor "
                        f"is {best:.2%}, above the measured {ratio:.2%}")
-        elif e_sens < float(np.min(mu)) and pred >= 1.0:
+        elif e_sens < float(np.min(mu)):
             verdict = (f"CANNOT DISCRIMINATE (soft fail): the threshold is below every "
                        f"simulated muon deposit (lowest {np.min(mu):.0f} keV), so it predicts "
                        f"100% whatever the chain")
