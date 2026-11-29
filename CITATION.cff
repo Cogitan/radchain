@@ -13,7 +13,7 @@ authors:
     affiliation: Cogitan
     orcid: "https://orcid.org/0009-0009-7022-4986"
 doi: 10.5281/zenodo.24570012
-version: 1.0.2
+version: 1.0.3
 date-released: 2026-11-28
 license: Apache-2.0
 repository-code: "https://github.com/Cogitan/radchain"

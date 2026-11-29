@@ -128,10 +128,19 @@ it is not part of this repository.
   not return 44.89 on the shipped backend.
 - **Willow's response does not transfer as-is to other devices.** In Cogitan's
   own tests, made with its own transport model and not part of this release, a
-  Willow-calibrated response over-predicted the frequency shifts on Pinckney et
-  al.'s JJ-Only array (arXiv:2603.13460, Fig. 13(b): below 100 kHz at deposits
-  of 57 to 699 keV) by 16 to 80 times, depending on energy and statistic. The cause is unresolved, and nothing here shows the
-  shipped backend transfers either.
+  Willow-calibrated response over-predicted the array-average frequency shifts on
+  Pinckney et al.'s JJ-Only array (arXiv:2603.13460) by 30 to 66 times at
+  deposits of 57 to 699 keV: about 39 times on a power law fitted across them,
+  close to flat in energy, with 216 keV the outlier at 1.5 times off the fit.
+  That is an unpublished re-analysis (2026-11-23) using the first Ramsey sample
+  after each event in their Figs. 6(e) and 13, with each trace's own pre-event
+  baseline. The preprint below quotes an earlier version of the same fit, in
+  which the factor fell from 70 to 80 times at 57 to 216 keV to 22 times at 699
+  keV; most of that fall came from mixing later Ramsey samples and inconsistent
+  baselines into the targets. The preprint's other figure, 16 times at 699 keV
+  against Pinckney et al.'s 100 kHz upper bound, is a separate comparison that
+  the re-analysis did not repeat. The cause of the gap is unresolved, and nothing
+  here shows the shipped backend transfers either.
 - The quasiparticle-birth kernel is axisymmetric (azimuth-averaged) and taken at
   one strike depth and primary phonon energy. A few runs (`s3_*`, `s4_*` tags)
   probe sensitivity.
@@ -175,7 +184,8 @@ on the shipped backend.
 
 ## Status
 
-1.0.2: fixes from an independent review, no change to the kernels, the footprint or
+1.0.3: the Pinckney comparison above updated to the 2026-11-23 re-analysis (README
+only). 1.0.2: fixes from an independent review, no change to the kernels, the footprint or
 K. The P_fail summary prints unclipped means with standard errors; the device-2 check
 no longer passes a threshold that cannot fail; the job script refuses missing or unsafe
 arguments; `analysis/fetch_data.py`; matplotlib dropped from `[analysis]`. 1.0.1 added
