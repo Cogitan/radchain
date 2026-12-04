@@ -306,6 +306,15 @@ def solve_k(E: np.ndarray, rule: str = "ramsey",
             break
         k = k_new
     sol.iteration_k = float(k)
+    # A converged iteration IS a root (phi(k) = target to rtol), and phi is a
+    # step function of k, so it can sit in a dip between two grid points the
+    # scan never sees. Record it unless the scan already has a root there.
+    if sol.iteration_converged and not any(
+            abs(sol.iteration_k / r - 1.0) < 0.10 for r in sol.roots):
+        sol.roots.append(sol.iteration_k)
+        sol.roots.sort()
+        sol.note = (sol.note + "; " if sol.note else "") + (
+            "root found by the iteration between grid points")
     return sol
 
 

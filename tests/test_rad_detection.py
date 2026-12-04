@@ -144,6 +144,22 @@ def test_a_scale_free_spectrum_gives_a_flat_phi():
     assert phis[1] == pytest.approx(phis[0], rel=0.1)
 
 
+def test_a_converged_iteration_is_kept_as_a_root():
+    """phi is a step function: a root can hide between two grid points. Use a
+    3-point grid that brackets nothing and check the iteration's root is kept
+    and really solves phi(k) = target."""
+    E, dep = _scaled_spectrum_events()
+    full = det.solve_k(E, "ramsey", dep)
+    k0 = full.roots[0]
+    sol = det.solve_k(E, "ramsey", dep, k_range=(k0 * 1.3, k0 * 1.6),
+                      n_grid=3, k_start=k0 * 1.4)
+    assert sol.iteration_converged
+    assert any(abs(r / sol.iteration_k - 1) < 1e-9 for r in sol.roots)
+    m = det.detected(E, sol.iteration_k, "ramsey", dep)
+    assert det.median_peak_khz(E, sol.iteration_k, m) == pytest.approx(
+        2000.0, rel=1e-3)
+
+
 def test_no_detection_reports_no_root_in_words():
     E = np.full((100, 60), 1e-9)
     sol = det.solve_k(E, "ramsey", k_range=(1.0, 10.0), n_grid=5)
