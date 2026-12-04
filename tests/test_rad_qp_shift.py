@@ -12,7 +12,7 @@ from radchain import qp_shift
 
 
 def test_a_reproduces_googles_077():
-    """Their Eq. 17 at their numbers: Delta/h 52 GHz, dDelta/h 12, fq 6."""
+    """Their Eq. (G1) at their numbers: Delta/h 52 GHz, dDelta/h 12, fq 6."""
     c = qp_shift.a_coefficient(6.0, 52.0, 12.0)
     assert c.a == pytest.approx(0.77, abs=0.005)
 

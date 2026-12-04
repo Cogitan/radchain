@@ -12,7 +12,7 @@ THE PHYSICS, AND WHAT IT CANNOT PIN
     dfq / fq = -a * x_qp                                    Google Eq. (1)
 
     a = 1/4 + (1/4pi) [ sqrt(2 Delta / (dDelta - h fq))
-                      + sqrt(2 Delta / (dDelta + h fq)) ]   Google Eq. (17),
+                      + sqrt(2 Delta / (dDelta + h fq)) ]   Google Eq. (G1),
                                                             gap-engineered,
                                                             dDelta > h fq
     a = 1/2 + (1/2pi) sqrt(2 Delta / h fq)                  Catelani et al.,
@@ -46,7 +46,7 @@ to another chip is a separate test.
 WHAT IS REFUSED
 ---------------
 0 < dDelta < h fq: QPs populate both sides of the junction in proportions
-this module does not model. And within 1 GHz of dDelta = h fq, Eq. (17)
+this module does not model. And within 1 GHz of dDelta = h fq, Eq. (G1)
 diverges (a resonance it does not resolve). The 1 GHz margin is a stated
 choice, not a derived one. Both refuse in words; neither is clamped.
 """
@@ -57,7 +57,7 @@ from dataclasses import dataclass
 import numpy as np
 
 # ---------------------------------------------------------------- WILLOW
-#: Google's own parameters for Eq. (17), arXiv:2506.18228: Delta/h = 52 GHz,
+#: Google's own parameters for Eq. (G1), arXiv:2506.18228: Delta/h = 52 GHz,
 #: dDelta/h = 12 GHz, fq ~= 6 GHz, giving their a ~= 0.77.
 WILLOW_FQ_GHZ = 6.0
 WILLOW_GAP_GHZ = 52.0
@@ -80,7 +80,7 @@ WILLOW_CELL_MM = 1.15
 #: pattern per family) do not test.
 K_WILLOW_KHZ_PER_KEV = 44.89
 
-#: Eq. (17) diverges at dDelta = h fq. Inside this margin it is refused.
+#: Eq. (G1) diverges at dDelta = h fq. Inside this margin it is refused.
 RESONANCE_MARGIN_GHZ = 1.0
 
 
@@ -105,7 +105,7 @@ def a_coefficient(fq_ghz: float, gap_ghz: float,
     if gap_diff_ghz - fq_ghz < RESONANCE_MARGIN_GHZ:
         if gap_diff_ghz > fq_ghz - RESONANCE_MARGIN_GHZ:
             why = ("the gap difference ({:g} GHz) is within {:g} GHz of the "
-                   "qubit frequency ({:g} GHz), where Google's Eq. 17 "
+                   "qubit frequency ({:g} GHz), where Google's Eq. G1 "
                    "diverges; this resonance is not modelled".format(
                        gap_diff_ghz, RESONANCE_MARGIN_GHZ, fq_ghz))
         else:
@@ -118,7 +118,7 @@ def a_coefficient(fq_ghz: float, gap_ghz: float,
         return ShiftCoefficient(None, "not modelled", why)
     a = 0.25 + (np.sqrt(2.0 * gap_ghz / (gap_diff_ghz - fq_ghz)) +
                 np.sqrt(2.0 * gap_ghz / (gap_diff_ghz + fq_ghz))) / (4.0 * np.pi)
-    return ShiftCoefficient(float(a), "gap-engineered, Google Eq. 17")
+    return ShiftCoefficient(float(a), "gap-engineered, Google Eq. G1")
 
 
 def k_for_device(*, fq_ghz: float = WILLOW_FQ_GHZ,
