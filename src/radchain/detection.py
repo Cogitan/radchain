@@ -311,10 +311,12 @@ def solve_k(E: np.ndarray, rule: str = "ramsey",
     # scan never sees. Record it unless the scan already has a root there.
     if sol.iteration_converged and not any(
             abs(sol.iteration_k / r - 1.0) < 0.10 for r in sol.roots):
+        scan_found = bool(sol.roots)
         sol.roots.append(sol.iteration_k)
         sol.roots.sort()
-        sol.note = (sol.note + "; " if sol.note else "") + (
-            "root found by the iteration between grid points")
+        sol.note = ("root found by the iteration between grid points" +
+                    ("" if scan_found else
+                     " (the grid scan alone found none: " + sol.note + ")"))
     return sol
 
 
