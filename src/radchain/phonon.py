@@ -86,6 +86,16 @@ DEFAULT_BACKEND = "g4cmp-kernel"
 #: Superconducting gap of the film the G4CMP example breaks pairs in (Al).
 DELTA_FILM_EV = 180e-6
 
+#: Al film thickness in every recorded G4CMP run: the example's ground plane
+#: (``dp_groundPlaneDimZ``), 90 nm, with no run-time knob in the shipped patch.
+#: Film thickness sets how much phonon energy a film absorbs per bounce, so it
+#: shapes the kernel; a different thickness needs NEW G4CMP runs (a build with
+#: a film-thickness knob). The backend refuses any other value rather than
+#: silently returning the 90 nm kernel. Its effect on the qubit RESPONSE (QP
+#: density per keV) is in `qp_shift` (``film_nm``, `qp_shift.k_absolute`), and
+#: with a fitted k that effect is absorbed into k.
+KERNEL_FILM_NM = 90.0
+
 
 class PhononBackend(Protocol):
     name: str
@@ -247,7 +257,16 @@ class G4CMPKernelBackend:
 
     def kernel(self, *, thickness_mm: float, trap_pitch_mm: float = 0.0,
                trap_coverage: float = 0.0, trap_absorption: float = 0.0,
-               nearest: bool = False) -> Kernel:
+               nearest: bool = False,
+               film_nm: float | None = None) -> Kernel:
+        if film_nm is not None and not math.isclose(film_nm, KERNEL_FILM_NM):
+            raise ValueError(
+                f"no G4CMP record at an Al film of {film_nm:g} nm: every "
+                f"recorded kernel used the example's {KERNEL_FILM_NM:g} nm "
+                "film, and film thickness changes absorption per bounce, so "
+                "the kernel shape at another thickness is not known without "
+                "new G4CMP runs. Its effect on the shift per keV is "
+                "qp_shift.k_for_device(film_nm=..., ref_film_nm=...).")
         want = KernelConfig(float(thickness_mm), float(trap_pitch_mm),
                             float(trap_coverage), float(trap_absorption))
         if want.trap_coverage == 0.0:
@@ -268,10 +287,12 @@ class G4CMPKernelBackend:
     def film_hits(self, *, n_phonons: int = 200_000, seed: int = 0,
                   thickness_mm: float, trap_pitch_mm: float = 0.0,
                   trap_coverage: float = 0.0, trap_absorption: float = 0.0,
-                  nearest: bool = False) -> tuple[np.ndarray, np.ndarray]:
+                  nearest: bool = False,
+                  film_nm: float | None = None) -> tuple[np.ndarray, np.ndarray]:
         k = self.kernel(thickness_mm=thickness_mm, trap_pitch_mm=trap_pitch_mm,
                         trap_coverage=trap_coverage,
-                        trap_absorption=trap_absorption, nearest=nearest)
+                        trap_absorption=trap_absorption, nearest=nearest,
+                        film_nm=film_nm)
         return sample_hits(k, n_phonons, seed)
 
 

@@ -258,6 +258,156 @@ def grade(geo: Geometry, gamma: float | None, n_events: int = 2000,
                  large_share=float(np.mean(s > N_QUBITS / 2)))
 
 
+# ------------------------------------------------ DETECTION AND ENVIRONMENT
+# Detection modelled the way Google detects (`radchain.detection`), with the
+# gamma environment and the gamma/muon mix as inputs. Kept apart from `grade`,
+# which is the old 180 keV rule and stays byte for byte what it was.
+
+#: Gamma sources with a cached Geant4 deposit spectrum (`data/env`):
+#:   gamma-lines    isotropic primordial lines (K-40, U-238 and Th-232 chains)
+#:   gamma-flat     isotropic, energy uniform on 0.2-3 MeV (a hard bracket)
+#:   gamma-scatter  degraded continuum dN/dE ~ 1/E, 30 keV-2.6 MeV (a soft
+#:                  bracket: a lab where most gammas have scattered)
+#: plus "power-law": dN/dE ~ E^-index on [e_min_keV, e_max_keV], no Geant4.
+GAMMA_SOURCES = ("gamma-lines", "gamma-flat", "gamma-scatter", "power-law")
+
+
+@dataclass(frozen=True)
+class Environment:
+    """The radiation environment: a gamma deposit spectrum plus muons.
+
+    ``muon_share`` is the muon share among deposits >= ``anchor_keV``
+    (default 180 keV), the convention of `rate_crosscheck.D1_MUON_SHARE`
+    (18.4%, Li et al.'s coincidence split on a different device and site). The
+    mix is anchored there and both species keep their own full spectra below
+    it, so the share among all deposits, and among detected strikes, follows
+    from the spectra instead of being set by hand.
+
+    A pure power law has no scale, so with Ramsey detection its ``e_min_keV``
+    acts as a cut that can decide the fit; see `detection`.
+    """
+    gamma: str = "gamma-lines"
+    muon_share: float = 0.184
+    thickness_mm: float = 0.5
+    anchor_keV: float = DETECTION_CUT_KEV
+    power_index: float = 2.0
+    e_min_keV: float = 1.0
+    e_max_keV: float = 5000.0
+
+    def __post_init__(self):
+        if self.gamma not in GAMMA_SOURCES:
+            raise ValueError(f"gamma must be one of {GAMMA_SOURCES}, "
+                             f"not {self.gamma!r}")
+        if not 0.0 <= self.muon_share < 1.0:
+            raise ValueError("muon_share must be in [0, 1)")
+
+
+def _env_deposits(source: str, thickness_mm: float) -> np.ndarray:
+    import json
+
+    from radchain import _data
+    files = _data.env_files(source, thickness_mm)
+    if not files:
+        raise FileNotFoundError(
+            f"no cached {source} spectrum at {thickness_mm:g} mm "
+            f"(data/env holds 0.3, 0.5 and 0.725 mm; gamma-scatter only 0.3 "
+            "and 0.5)")
+    v = []
+    for f in files:
+        with open(f) as fh:
+            v += json.load(fh)["deposits_keV"]
+    return np.asarray(v, dtype=float)
+
+
+def sample_environment(env: Environment, n: int,
+                       rng: np.random.Generator) -> np.ndarray:
+    """``n`` raw deposits (keV) from the environment, below the cut included.
+
+    Each strike is a muon with probability p_mu, chosen so that among deposits
+    >= anchor the muon share is ``env.muon_share``:
+        p_mu = s f_g / (s f_g + (1 - s) f_mu),
+    where f_g and f_mu are each species' fraction of deposits >= anchor.
+    """
+    mu = _env_deposits("muon", env.thickness_mm)
+    f_mu = float(np.mean(mu >= env.anchor_keV))
+    if env.gamma == "power-law":
+        a = 1.0 - env.power_index
+        lo, hi = env.e_min_keV, env.e_max_keV
+        if abs(a) < 1e-12:
+            f_g = np.log(hi / env.anchor_keV) / np.log(hi / lo)
+        else:
+            f_g = (hi**a - env.anchor_keV**a) / (hi**a - lo**a)
+        g = None
+    else:
+        g = _env_deposits(env.gamma, env.thickness_mm)
+        f_g = float(np.mean(g >= env.anchor_keV))
+    s = env.muon_share
+    p_mu = s * f_g / (s * f_g + (1.0 - s) * f_mu) if s > 0 else 0.0
+    is_mu = rng.random(n) < p_mu
+    out = np.empty(n)
+    out[is_mu] = rng.choice(mu, int(is_mu.sum()))
+    n_g = int((~is_mu).sum())
+    if g is None:
+        out[~is_mu] = sample_energies(n_g, env.power_index, rng,
+                                      e_min=env.e_min_keV, e_max=env.e_max_keV)
+    else:
+        out[~is_mu] = rng.choice(g, n_g)
+    return out
+
+
+def event_patterns(geo: Geometry, n_positions: int = 3000,
+                   n_phonons: int = 200_000, seed: int = 0,
+                   hits: tuple | None = None) -> np.ndarray:
+    """(n_positions, 60): fraction of a strike's energy absorbed in each cell.
+
+    Strike positions are drawn exactly as in `event_cell_energies` (same rng,
+    same order). Absorbed energy is linear in the deposit, so per-qubit energy
+    for any deposit is deposit x pattern, and one set of patterns serves every
+    spectrum, mix and k.
+    """
+    if hits is None:
+        hits = ph.get_backend(geo.backend).film_hits(
+            n_phonons=n_phonons, seed=seed, **geo.phonon_params())
+    hx, hy = hits
+    rng = np.random.default_rng(seed + 1)
+    sites = qubit_grid(geo.pitch_mm)
+    h = geo.die_half_mm
+    xs = rng.uniform(-h, h, n_positions)
+    ys = rng.uniform(-h, h, n_positions)
+    return np.stack([cell_energies(hx, hy, n_phonons, xs[e], ys[e], 1.0,
+                                   geo, sites) for e in range(n_positions)])
+
+
+def environment_energies(patterns: np.ndarray, env: Environment,
+                         deposits_per_position: int = 4,
+                         seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """Pair each pattern with ``deposits_per_position`` deposits from ``env``.
+
+    Returns (E, deposits): E is (n_positions * m, 60) keV per cell. Reusing a
+    position for m deposits costs nothing and multiplies the strikes; the
+    positions themselves are independent uniform draws.
+    """
+    rng = np.random.default_rng(seed + 1_000_003)
+    m = int(deposits_per_position)
+    dep = sample_environment(env, len(patterns) * m, rng)
+    E = (dep.reshape(len(patterns), m)[:, :, None] *
+         patterns[:, None, :]).reshape(-1, patterns.shape[1])
+    return E, dep
+
+
+def grade_detected(E: np.ndarray, deposits_keV: np.ndarray,
+                   rule: str = "ramsey", **solve_kw) -> dict:
+    """Solve k self-consistently under ``rule`` and grade at every root.
+
+    Returns the `detection.KSolution` and one `detection.DetectedGrade` per
+    root (empty when there is no fixed point).
+    """
+    from radchain import detection as det
+    sol = det.solve_k(E, rule, deposits_keV, **solve_kw)
+    grades = [det.grade_at(E, k, rule, deposits_keV) for k in sol.roots]
+    return {"solution": sol, "grades": grades}
+
+
 # ------------------------------------------------------------- ANY LAYOUT
 # Any qubit layout, not just Willow's 60 sites rescaled by pitch (which would
 # silently give a 17- or 400-qubit chip Willow's answer).

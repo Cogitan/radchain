@@ -126,7 +126,9 @@ def k_for_device(*, fq_ghz: float = WILLOW_FQ_GHZ,
                  gap_diff_ghz: float = WILLOW_GAP_DIFF_GHZ,
                  f_film: float | None = None,
                  ref_f_film: float | None = None,
-                 cell_mm: float = WILLOW_CELL_MM) -> dict:
+                 cell_mm: float = WILLOW_CELL_MM,
+                 film_nm: float | None = None,
+                 ref_film_nm: float | None = None) -> dict:
     """k (kHz per keV absorbed in a cell) and every factor that made it.
 
     The film-area factor scales k by (ref_f_film * Willow cell area) /
@@ -134,6 +136,13 @@ def k_for_device(*, fq_ghz: float = WILLOW_FQ_GHZ,
     coverage ratio is applied only when you give both ``f_film`` (this device)
     and ``ref_f_film`` (Willow's, as you estimate it); otherwise only the cell
     areas enter.
+
+    The film-thickness factor is ref_film_nm / film_nm: the same QPs in a
+    thicker film are a lower density (n_cp volume). Willow's Al thickness is
+    not published either, so it is applied only when you give both
+    ``film_nm`` (this device) and ``ref_film_nm`` (Willow's, as you estimate
+    it). This is the ONLY place film thickness enters the shift; it does not
+    change where the phonons land (see `phonon.KERNEL_FILM_NM`).
 
     Returns {"refused": reason} when `a` cannot be computed.
     """
@@ -148,8 +157,57 @@ def k_for_device(*, fq_ghz: float = WILLOW_FQ_GHZ,
                      ((ref_f_film / f_film)
                       if f_film is not None and ref_f_film is not None
                       else 1.0),
+        "film_thickness": ((ref_film_nm / film_nm)
+                           if film_nm is not None and ref_film_nm is not None
+                           else 1.0),
     }
     k = K_WILLOW_KHZ_PER_KEV * float(np.prod(list(factors.values())))
     return {"k_khz_per_keV": k, "a": c.a, "a_regime": c.regime,
             "a_willow": w.a, "factors_vs_willow": factors,
             "k_willow_khz_per_keV": K_WILLOW_KHZ_PER_KEV}
+
+
+# ------------------------------------------------------- ABSOLUTE RESPONSE
+# The same physics with nothing borrowed from Willow, for a CONSISTENCY check
+# on a fitted k, never to replace it. Film thickness t and coverage c of the
+# cell by low-gap film enter only as their product here:
+#
+#     N_qp = E / Delta_count            (the G4CMP backend charges each QP
+#                                        birth Delta_count = phonon.DELTA_FILM_EV)
+#     x_qp = N_qp / (2 N0 Delta_film * c * A_cell * t)
+#     df   = a fq x_qp                  Google Eq. (1)
+#
+# so k = a fq / (Delta_count * 2 N0 Delta_film * c A_cell t). It assumes the
+# QPs from one cell spread evenly over that cell's film before the peak is
+# read, which is the same static assumption as the fitted k.
+
+#: Al density of states at the Fermi level, per spin (states / eV / um^3).
+N0_AL_PER_EV_UM3 = 1.72e10
+#: h in eV s, to turn GHz into eV.
+H_EV_S = 4.135667696e-15
+
+
+def k_absolute(*, film_nm: float, coverage: float,
+               cell_mm: float = WILLOW_CELL_MM,
+               fq_ghz: float = WILLOW_FQ_GHZ, gap_ghz: float = WILLOW_GAP_GHZ,
+               gap_diff_ghz: float = WILLOW_GAP_DIFF_GHZ,
+               delta_count_eV: float | None = None) -> float:
+    """Unfitted k (kHz per keV absorbed in a cell) for a film of this
+    thickness and coverage. Raises ValueError when `a` is refused."""
+    from radchain import phonon as ph
+    if film_nm <= 0 or not 0 < coverage <= 1:
+        raise ValueError("film_nm must be positive and coverage in (0, 1]")
+    c = a_coefficient(fq_ghz, gap_ghz, gap_diff_ghz)
+    if c.a is None:
+        raise ValueError(c.refused)
+    d_count = ph.DELTA_FILM_EV if delta_count_eV is None else delta_count_eV
+    d_film = gap_ghz * 1e9 * H_EV_S
+    n_cp = 2.0 * N0_AL_PER_EV_UM3 * d_film                # per um^3
+    vol = coverage * (cell_mm * 1e3) ** 2 * film_nm * 1e-3  # um^3
+    qps_per_keV = 1e3 / d_count
+    return c.a * fq_ghz * 1e6 * qps_per_keV / (n_cp * vol)
+
+
+def implied_film_coverage_nm(k_khz_per_keV: float, **kw) -> float:
+    """Film thickness x coverage (nm) that a fitted k implies, via k_absolute."""
+    return k_absolute(film_nm=1.0, coverage=1.0, **kw) / k_khz_per_keV
