@@ -213,7 +213,10 @@ on the shipped backend.
 
 ## Status
 
-1.0.3: the Pinckney comparison above updated to the 2026-11-23 re-analysis (README
+1.1.0: event detection from App. B of arXiv:2506.18228 (`detection.py`) with a
+self-consistently solved response constant; the gamma environment and Al film thickness
+as inputs; the Willow regrade with these modelled still fails (Known limits). Existing
+footprint functions keep the 180 keV cut; the new detection functions default to App. B. 1.0.3: the Pinckney comparison above updated to the 2026-11-23 re-analysis (README
 only). 1.0.2: fixes from an independent review, no change to the kernels, the footprint or
 K. The P_fail summary prints unclipped means with standard errors; the device-2 check
 no longer passes a threshold that cannot fail; the job script refuses missing or unsafe
