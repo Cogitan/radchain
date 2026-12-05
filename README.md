@@ -33,6 +33,7 @@ was fitted to.
 | 3,821 recorded G4CMP runs: 3,681 in the 455 configurations the backend loads (450 trap configurations, thickness × back-side trap pitch × coverage × absorption, plus 5 no-trap thicknesses), and 140 placement and sensitivity runs | `src/radchain/data/l3_kernel/runs.jsonl` | none |
 | Phonon backend interface + the G4CMP-kernel backend | `src/radchain/phonon.py` | none |
 | Per-qubit absorbed energy on any layout | `qubit_footprint.py` | none |
+| Event detection (App. B of arXiv:2506.18228) and the self-consistent response constant | `detection.py` | none |
 | Quasiparticle (QP) frequency shift per device (Eq. (G1) of arXiv:2506.18228; Catelani et al., PRB 84, 064517 (2011)) | `qp_shift.py` | none |
 | Recovery: recombination (no traps) and trapping regimes | `recovery_google2025.py`, `qp_recovery.py` | none |
 | Burst rate cross-checks, second-device test (Li et al., Nat. Commun. 16, 4677 (2025), arXiv:2402.04245) | `rate_crosscheck.py`, `device2_li2025.py` | none |
@@ -115,6 +116,34 @@ it is not part of this repository.
   no row passes both fixed bands. The example geometry differs from
   Willow's (no carrier chip, a different housing). The grade is printed rather
   than tuned until it passes.
+- **Modelling detection, film and environment does not close that gap.**
+  `detection.py` replaces the old 180 keV deposit cut with the paper's App. B
+  estimate (Ramsey errors summed over qubits at tau = 750 ns, an event detected
+  at about 4 errors, optionally through the Eq. (B1) matched filter), and solves
+  the response constant self-consistently with it (`detection.solve_k`, which
+  reports a missing or non-unique fixed point instead of picking one). The 180
+  keV cut stays available as `rule="deposit-cut"`. In a pre-registered regrade
+  (2026-12-04, not part of this release) over die depths of 0.381 to 0.6 mm,
+  three gamma spectra and muon shares of 0.10 to 0.70, every configuration that
+  gives a prediction has a median burst of 6 to 10 qubits against 15 measured,
+  and on the 0.381 mm kernel some have no fixed point. Verdict: FAIL, under
+  both the plain and the matched-filter rule. Only effective depths of 0.7 to
+  0.8 mm reproduce Fig. 8, and no published fact supplies such a depth.
+- **Carrier chip, Al film thickness and the gamma environment are unpublished
+  inputs.** Willow's carrier, film thickness and lab gamma background are not
+  in the paper. The environment is an input (`qubit_footprint.Environment`:
+  `gamma-lines`, `gamma-flat`, `gamma-scatter` or a power law, and the muon
+  share among deposits of 180 keV and up). Film thickness enters the response
+  through the quasiparticle-density volume (`qp_shift.k_for_device(film_nm=...)`,
+  `qp_shift.k_absolute`); with the response constant fitted, it cancels from
+  burst size and share and only sets the film x coverage the fit implies. It
+  cannot enter the phonon transport without new G4CMP runs: the kernels were
+  run at a 90 nm film and the backend refuses any other `film_nm`. No carrier
+  kernel ships.
+- **The response constant is fitted, and G4CMP is used only for phonons.**
+  The chain takes where pair-breaking phonons land from G4CMP and nothing else;
+  G4CMP's quasiparticle kinetics are not used, and the frequency response per
+  absorbed keV is a fitted constant (below), not a first-principles number.
 - **The response coefficient is tied to the transport that fitted it.**
   `qp_shift.K_WILLOW_KHZ_PER_KEV` (44.89 kHz/keV) is fitted to Willow's 2 MHz
   median peak with the shipped backend on the no-trap 0.381 mm kernel, using
