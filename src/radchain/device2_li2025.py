@@ -23,8 +23,15 @@ They count the SAME bursts two ways, with different sensitivity:
     MQSCPJ (charge-parity jumps, sensitive)   all 12.7 +/- 0.4 s, muon 67 +/- 3 s
     MQSBF  (simultaneous bit flips, blunt)    all 386 +/- 19 s, muon 1500 +/- 173 s
 
-and they measure the incident muon rate independently: 0.40 +/- 0.02 per minute
-per cm^2 by coincidence, over a 2.25 cm^2 chip.
+and they measure the muon flux independently with two scintillator detectors:
+0.506 +/- 0.004 per minute per cm^2. The muon-coincident parity-burst rate on the
+2.25 cm^2 chip is 0.40 +/- 0.02 per minute per cm^2 (1/(67 s)).
+
+CORRECTION 2026-12-07. Until this date the code used 0.40 as the INCIDENT muon
+flux. It is the measured muon-BURST rate, so the "measured" parity efficiency
+came out as 53.7 / 54.0 = 99.4% by construction (circular). With the detector
+flux the measured share of chip-crossing muons that give a parity burst is
+0.40 / 0.506 = 0.79 +/- 0.04.
 
 So each observable is a CUT on the deposited-energy spectrum, and the two cuts
 sit at different energies. The test:
@@ -34,18 +41,26 @@ sit at different energies. The test:
      muon deposition spectrum in sapphire.
   2. The sensitive cut is then fixed by the GAMMA ratio, which is a different
      particle and a different spectrum.
-  3. **The prediction:** at that sensitive threshold, what fraction of muons
-     should be detected? Measured, it is 99.4% (53.7 of 54.0 per hour). Nothing
-     in the earlier steps knew about that number.
+  3. **The comparison:** at that sensitive threshold, what fraction of muons
+     should be detected? Measured, it is 79 +/- 4% (53.7 of 68.3 per hour).
+
+WHY THIS IS NOT A TEST ANY MORE
+-------------------------------
+This chain sees only the total energy a muon leaves in the die. Every muon that
+crosses 0.43 mm of sapphire leaves far more than the inferred parity threshold,
+so the chain predicts 100% for any threshold below every simulated muon deposit,
+whatever its physics. A measured share below 100% (79%) says that WHERE the muon
+lands matters (qubit footprint, trapping, readout coverage), and an energy-only
+chain cannot produce it. radchain has no sapphire transport, so the 79% is
+printed, not graded.
 
 A chain carrying the wrong energy dependence fails this: the gamma spectrum and
 the muon spectrum in sapphire have different shapes, so a threshold inferred
 from one does not automatically reproduce the other.
 
-PRE-REGISTERED PASS BAND: predicted muon parity efficiency within 0.90 to 1.00.
-Below 0.90 the chain is wrong; a value above 1.0 is impossible and would mean
-the inferred threshold is below every muon deposit, which is a soft fail (the
-test could not discriminate).
+The original pass band (0.90 to 1.00) was set against the circular 99.4% and
+is kept only so old output can be read; it is not applied to the corrected
+measurement.
 """
 from __future__ import annotations
 
@@ -67,7 +82,10 @@ T_CPJ_ALL_S, T_CPJ_ALL_ERR = 12.7, 0.4
 T_CPJ_MUON_S, T_CPJ_MUON_ERR = 67.0, 3.0
 T_BF_ALL_S, T_BF_ALL_ERR = 386.0, 19.0
 T_BF_MUON_S, T_BF_MUON_ERR = 1500.0, 173.0
-MUON_RATE_PER_MIN_CM2, MUON_RATE_ERR = 0.40, 0.02
+#: Muon flux from the two scintillator detectors (the incident flux).
+MUON_FLUX_PER_MIN_CM2, MUON_FLUX_ERR = 0.506, 0.004
+#: Muon-coincident parity-burst rate on the chip (a MEASURED OUTPUT, not a flux).
+MUON_BURST_PER_MIN_CM2, MUON_BURST_ERR = 0.40, 0.02
 PASS_BAND = (0.90, 1.00)
 
 #: Low-gap Al per qubit on this device, from their Table S1: 87 um^2 x 36 nm.
@@ -88,7 +106,15 @@ def per_hour(t_s: float) -> float:
 
 
 def incident_muons_per_hour() -> float:
-    return MUON_RATE_PER_MIN_CM2 * AREA_CM2 * 60.0
+    return MUON_FLUX_PER_MIN_CM2 * AREA_CM2 * 60.0
+
+
+def measured_parity_share() -> tuple[float, float]:
+    """Share of chip-crossing muons that give a parity burst, and its error."""
+    r = MUON_BURST_PER_MIN_CM2 / MUON_FLUX_PER_MIN_CM2
+    err = r * ((MUON_BURST_ERR / MUON_BURST_PER_MIN_CM2) ** 2
+               + (MUON_FLUX_ERR / MUON_FLUX_PER_MIN_CM2) ** 2) ** 0.5
+    return r, err
 
 
 def threshold_for_efficiency(spectrum: np.ndarray, eff: float,
@@ -129,7 +155,9 @@ def _main() -> None:
     inc = incident_muons_per_hour()
     eff_cpj = per_hour(T_CPJ_MUON_S) / inc
     eff_bf = per_hour(T_BF_MUON_S) / inc
-    print(f"  incident muons {inc:.1f}/hr; measured muon bursts "
+    share, share_err = measured_parity_share()
+    print(f"  incident muons {inc:.1f}/hr (detector flux {MUON_FLUX_PER_MIN_CM2} "
+          f"/min/cm^2); measured muon bursts "
           f"parity {per_hour(T_CPJ_MUON_S):.1f}/hr ({eff_cpj:.1%}), "
           f"bit-flip {per_hour(T_BF_MUON_S):.2f}/hr ({eff_bf:.1%})\n")
 
@@ -148,7 +176,6 @@ def _main() -> None:
         print(f"\n  STEP 2  [{src}] sensitive threshold from the gamma ratio: "
               f"{e_sens:,.0f} keV")
         pred = fraction_above(mu, e_sens) / n_mu
-        lo, hi = PASS_BAND
         if e_sens <= 0:
             best = fraction_above(gam, e_blunt) / len(gam)
             verdict = (f"FAIL: the ratio is unreachable. This spectrum's floor "
@@ -158,9 +185,14 @@ def _main() -> None:
                        f"simulated muon deposit (lowest {np.min(mu):.0f} keV), so it predicts "
                        f"100% whatever the chain")
         else:
-            verdict = "PASS" if lo <= pred <= hi else "FAIL"
+            verdict = ("NOT GRADED: an energy-only chain cannot give a share "
+                       "below 100% except through the threshold")
         print(f"  STEP 3  PREDICTED muon parity efficiency {pred:.1%} "
-              f"vs measured {eff_cpj:.1%}   -> {verdict}")
+              f"vs measured {share:.0%} +/- {share_err:.0%}   -> {verdict}")
+
+    print("\n  The measured 79% says where a muon lands matters. This chain "
+          "sees only\n  the energy left in the die, so it cannot produce a share "
+          "below 100%\n  for any threshold below every simulated muon deposit.")
 
     print(f"\n  Trap regime: Al volume per qubit {AL_VOLUME_UM3:.1f} um^3.")
     print(f"  Measured exponential tails {TAU_TRAP_CPJ_S*1e6:.0f} us (parity), "

@@ -13,7 +13,11 @@ def test_measured_constants_match_the_paper():
     assert (D.T_CPJ_ALL_S, D.T_CPJ_MUON_S) == (12.7, 67.0)
     assert (D.T_BF_ALL_S, D.T_BF_MUON_S) == (386.0, 1500.0)
     assert D.AREA_CM2 == pytest.approx(2.25)
-    assert D.incident_muons_per_hour() == pytest.approx(54.0)
+    # Incident flux is the detector's 0.506 /min/cm^2, not the 0.40 burst rate.
+    assert D.incident_muons_per_hour() == pytest.approx(0.506 * 2.25 * 60)
+    share, err = D.measured_parity_share()
+    assert share == pytest.approx(0.79, abs=0.005)
+    assert err == pytest.approx(0.04, abs=0.005)
     assert D.AL_VOLUME_UM3 == pytest.approx(3.132)
 
 

@@ -27,10 +27,11 @@ minute; Google's site flux is not published:
 
     P(muon deposit >= 180 keV in Si) x flux x area  ->  muon burst rate
 
-Li et al. measured 0.40 per cm^2 per minute at their site (device2_li2025), and
-with that flux every muon ratio below is 0.40 times as large (1.02x at 0.3 mm
-becomes 0.41x). So the muon channel's agreement, and the thickness it points
-to, rest on the flux assumption.
+Li et al.'s detectors measured 0.506 per cm^2 per minute at their site
+(device2_li2025; the 0.40 quoted here before 2026-12-07 was their muon-BURST
+rate, not the flux), and with that flux every muon ratio below is 0.506 times as
+large (1.02x at 0.3 mm becomes 0.52x). So the muon channel's agreement, and the
+thickness it points to, rest on the flux assumption.
 
 NORMALISATION
 -------------
