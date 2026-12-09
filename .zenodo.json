@@ -21,7 +21,7 @@
   ],
   "related_identifiers": [
     {
-      "identifier": "https://github.com/Cogitan/radchain/tree/v1.1.0",
+      "identifier": "https://github.com/Cogitan/radchain/tree/v1.1.1",
       "relation": "isSupplementTo",
       "resource_type": "software",
       "scheme": "url"

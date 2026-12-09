@@ -55,7 +55,7 @@ def test_threshold_below_every_muon_deposit_is_not_a_pass(capsys):
     from radchain import device2_li2025 as d2
     d2._main()
     out = capsys.readouterr().out
-    assert "CANNOT DISCRIMINATE" in out          # gamma-scatter's 55 keV is below every muon
+    assert "CANNOT DISCRIMINATE" in out          # gamma-scatter's 73 keV is below every muon
     for line in out.splitlines():
         if "PREDICTED muon parity efficiency 100.0%" in line:
             assert "PASS" not in line, line

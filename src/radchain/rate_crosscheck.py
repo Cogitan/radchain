@@ -13,11 +13,12 @@ changed:
 
 That allows a rate test with NO free parameter left on the second device:
 
-    Device 2 (sapphire, 55 keV threshold)  ->  implied incident gamma flux
+    Device 2 (sapphire, 73 keV threshold)  ->  implied incident gamma flux
 
-(The 55 keV threshold is the one device2_li2025 infers from the gamma-scatter
-spectrum. Its muon check cannot discriminate at that threshold, since every
-simulated muon deposits more, so the threshold is not independently tested.)
+(The 73 keV threshold is the one device2_li2025 infers from the gamma-scatter
+spectrum; it was 55 keV before the 2026-12-07 muon-flux correction there.
+Its muon check cannot discriminate at that threshold, since every simulated
+muon deposits more, so the threshold is not independently tested.)
 
     Apply that SAME flux to device 1 (Si, 180 keV threshold, their number)
     ->  PREDICTED gamma burst rate on Willow, to compare with 41.4/hr measured
@@ -72,7 +73,7 @@ D1_DIE_MM = 10.0
 #: Li et al. 2025: gamma-induced parity bursts, and the threshold derived in
 #: device2_li2025.py from their own two-observable ratio.
 D2_GAMMA_RATE_PER_HR = 3600.0 / 12.7 - 3600.0 / 67.0
-D2_THRESHOLD_KEV = 55.0
+D2_THRESHOLD_KEV = 73.0
 D2_DIE_MM = 15.0
 D2_THICK_MM = 0.43
 
@@ -145,26 +146,28 @@ def joint_thickness_constraint(spectrum: str = "gamma-lines") -> dict:
     THE DEFECT THIS EXPOSES. The gamma channel was recorded as "0.29x of
     measured, the weakest observable" and the muon channel as "9.5 vs 9.3,
     nothing fitted". Both were point estimates at an ASSUMED 0.3 mm, and the
-    assumption was never tested against both channels at once:
+    assumption was never tested against both channels at once (gamma-lines,
+    textbook muon flux; device-2 threshold 73 keV since 2026-12-07, when the
+    gamma column read 0.29x / 0.70x / 1.23x at the old 55 keV):
 
         thickness   muon ratio   gamma ratio
-        0.300 mm       1.02x        0.29x
-        0.500 mm       3.86x        0.70x
-        0.725 mm       6.05x        1.23x
+        0.300 mm       1.02x        0.32x
+        0.500 mm       3.84x        0.77x
+        0.725 mm       6.03x        1.36x
 
     Muon can only be right on a THIN die; gamma only on a THICK one. There is
-    no crossing point. So the honest reading is not "gamma is 3.4x low" but
+    no crossing point. So the honest reading is not "gamma is 3x low" but
     "the two channels disagree, and a single number hid it".
 
     WHICH CHANNEL WINS, and why it matters. The muon channel has one assumed
-    input, the sea-level flux (textbook ~1 per cm^2 per minute; Li et al.
-    measured 0.40 at their site, which would scale every muon ratio by 0.40).
-    With the textbook flux it points to about 0.3 mm; with 0.40 it would point
-    to a thicker die (its ratio crosses 1 between 0.3 and 0.5 mm). If the muon
-    channel is right, the gamma shortfall is a FLUX difference: with the textbook
-    flux Google's site would need about 3.4x the gamma flux inferred at Li et
-    al.'s, and with 0.40 between about 1.4x and 3.4x, depending on where the muon
-    ratio crosses 1. Terrestrial gamma
+    input, the sea-level flux (textbook ~1 per cm^2 per minute; Li et al.'s
+    detectors measured 0.506 at their site, which would scale every muon ratio
+    by 0.506). With the textbook flux it points to about 0.3 mm; with 0.506 it
+    would point to a thicker die (its ratio crosses 1 between 0.3 and 0.5 mm).
+    If the muon channel is right, the gamma shortfall is a FLUX difference: with
+    the textbook flux Google's site would need about 3.1x the gamma flux
+    inferred at Li et al.'s, and with 0.506 between about 1.3x and 3.1x,
+    depending on where the muon ratio crosses 1. Terrestrial gamma
     varies by more than that between buildings, so this is consistent -- but
     it is an inference about someone else's building, and it must be presented as
     one and not as a validated rate.
@@ -187,7 +190,7 @@ def joint_thickness_constraint(spectrum: str = "gamma-lines") -> dict:
             "thickness_pinned_by": ("muon, under an ASSUMED sea-level flux of "
                                     f"{MUON_FLUX_PER_CM2_PER_MIN:g} per cm^2 per minute "
                                     "(Google's site flux is not published; Li et "
-                                    "al. measured 0.40 at theirs)"),
+                                    "al. measured 0.506 at theirs)"),
             "implied_gamma_flux_scaling": 1.0 / thin["gamma_ratio"],
             "note": ("no single thickness satisfies both channels. If the muon "
                      "channel and its assumed flux are right, it fixes the "

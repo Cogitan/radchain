@@ -30,28 +30,34 @@ and they measure the muon flux independently with two scintillator detectors:
 CORRECTION 2026-12-07. Until this date the code used 0.40 as the INCIDENT muon
 flux. It is the measured muon-BURST rate, so the "measured" parity efficiency
 came out as 53.7 / 54.0 = 99.4% by construction (circular). With the detector
-flux the measured share of chip-crossing muons that give a parity burst is
-0.40 / 0.506 = 0.79 +/- 0.04.
+flux, our ratio of their two numbers is 0.40 / 0.506 = 0.79 +/- 0.04. Li et al.
+do not state this share themselves, and they note the burst rate "may be
+underestimated" because muon events affect a limited area of the chip. The
+denominator is their detectors' flux per scintillator area, not a count of
+muons crossing the chip, so the ratio carries any acceptance difference too.
 
 So each observable is a CUT on the deposited-energy spectrum, and the two cuts
 sit at different energies. The test:
 
-  1. The blunt cut is fixed by muons alone: 2.4 of 54 muons per hour produce a
-     bit-flip burst, so its threshold is the 95.6th percentile of the MEASURED
-     muon deposition spectrum in sapphire.
+  1. The blunt cut is fixed by muons alone: 2.4 of 68.3 muons per hour produce
+     a bit-flip burst, so its threshold is the 96.5th percentile of the
+     simulated muon deposition spectrum in sapphire (it was the 95.6th, from
+     2.4 of 54, before the correction above).
   2. The sensitive cut is then fixed by the GAMMA ratio, which is a different
      particle and a different spectrum.
   3. **The comparison:** at that sensitive threshold, what fraction of muons
-     should be detected? Measured, it is 79 +/- 4% (53.7 of 68.3 per hour).
+     should be detected? The ratio of the measured numbers is 79 +/- 4% (53.7
+     of 68.3 per hour).
 
 WHY THIS IS NOT A TEST ANY MORE
 -------------------------------
-This chain sees only the total energy a muon leaves in the die. Every muon that
-crosses 0.43 mm of sapphire leaves far more than the inferred parity threshold,
-so the chain predicts 100% for any threshold below every simulated muon deposit,
-whatever its physics. A measured share below 100% (79%) says that WHERE the muon
-lands matters (qubit footprint, trapping, readout coverage), and an energy-only
-chain cannot produce it. radchain has no sapphire transport, so the 79% is
+This chain sees only the total energy a muon leaves in the die. The lowest
+simulated muon deposit in 0.43 mm of sapphire (83 keV) is above every sensitive
+threshold the chain infers (at most 73 keV), so it predicts 100% for any such
+threshold, whatever its physics. A share below 100% (79%) may mean that WHERE the
+muon lands matters (qubit footprint, trapping, readout coverage), which Li et al.
+suggest; it may also be detector acceptance. An energy-only chain cannot produce
+either. radchain has no sapphire transport, so the 79% is
 printed, not graded.
 
 A chain carrying the wrong energy dependence fails this: the gamma spectrum and
@@ -110,7 +116,7 @@ def incident_muons_per_hour() -> float:
 
 
 def measured_parity_share() -> tuple[float, float]:
-    """Share of chip-crossing muons that give a parity burst, and its error."""
+    """Muon-burst rate over detector muon flux (our ratio), and its error."""
     r = MUON_BURST_PER_MIN_CM2 / MUON_FLUX_PER_MIN_CM2
     err = r * ((MUON_BURST_ERR / MUON_BURST_PER_MIN_CM2) ** 2
                + (MUON_FLUX_ERR / MUON_FLUX_PER_MIN_CM2) ** 2) ** 0.5
@@ -190,9 +196,10 @@ def _main() -> None:
         print(f"  STEP 3  PREDICTED muon parity efficiency {pred:.1%} "
               f"vs measured {share:.0%} +/- {share_err:.0%}   -> {verdict}")
 
-    print("\n  The measured 79% says where a muon lands matters. This chain "
-          "sees only\n  the energy left in the die, so it cannot produce a share "
-          "below 100%\n  for any threshold below every simulated muon deposit.")
+    print("\n  The 79% (burst rate over detector flux) may mean where a muon "
+          "lands\n  matters, or detector acceptance. This chain sees only the "
+          "energy left in\n  the die, so it cannot produce a share below 100% "
+          "for any threshold below\n  every simulated muon deposit.")
 
     print(f"\n  Trap regime: Al volume per qubit {AL_VOLUME_UM3:.1f} um^3.")
     print(f"  Measured exponential tails {TAU_TRAP_CPJ_S*1e6:.0f} us (parity), "

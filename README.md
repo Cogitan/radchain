@@ -170,6 +170,17 @@ it is not part of this repository.
   against Pinckney et al.'s 100 kHz upper bound, is a separate comparison that
   the re-analysis did not repeat. The cause of the gap is unresolved, and nothing
   here shows the shipped backend transfers either.
+- **Muons enter by deposited energy and frequency shift only.** Relaxation
+  (T1, quasiparticle tunnelling into the junction) and junction orientation are
+  not modelled. The second-device check (`device2_li2025.py`) uses only the
+  energy a muon leaves in the die. Li et al. measured a muon-coincident
+  parity-burst rate of 0.40 per minute per cm^2 and, with separate detectors, a
+  muon flux of 0.506; our ratio of the two is 79 +/- 4%. They do not state that
+  share, and they note the burst rate may be underestimated because a muon
+  affects a limited area of the chip. Every sensitive threshold the chain infers
+  sits below every simulated muon deposit, so it predicts 100%, and it prints the
+  comparison rather than grading it. Before 1.1.1 the code took the 0.40 burst
+  rate as the flux, which made the ratio over 99% by construction.
 - The quasiparticle-birth kernel is axisymmetric (azimuth-averaged) and taken at
   one strike depth and primary phonon energy. A few runs (`s3_*`, `s4_*` tags)
   probe sensitivity.
@@ -213,6 +224,16 @@ on the shipped backend.
 
 ## Status
 
+1.1.1: the second-device check uses Li et al.'s detector muon flux (0.506 per minute
+per cm^2) instead of their muon-burst rate (0.40); the ratio of the two, 79 +/- 4%, is
+printed and not graded (Known limits). Everything the check infers moves with it: the
+bit-flip threshold from 691 to 744 keV (bit-flip share 4.4% to 3.5%), the gamma-scatter
+parity threshold from 55 to 73 keV, the gamma-flat floor from 6.86% to 5.59% (still
+unreachable), and gamma-lines, unreachable in 1.1.0, now gives 7 keV. `rate_crosscheck`
+uses the gamma-scatter 73 keV for both gamma spectra on device 2 (in 1.1.0 there was no
+gamma-lines threshold to use; using the scatter one is now a choice): the Willow gamma
+ratio at 0.3 mm goes from 0.29x to 0.32x (gamma-lines) and from 0.24x to 0.30x
+(gamma-scatter). No change to the kernels, the footprint, detection or K.
 1.1.0: event detection from App. B of arXiv:2506.18228 (`detection.py`) with a
 self-consistently solved response constant; the gamma environment and Al film thickness
 as inputs; the Willow regrade with these modelled still fails (Known limits). Existing
