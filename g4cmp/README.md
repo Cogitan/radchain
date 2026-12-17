@@ -99,12 +99,66 @@ The stock example's `libg4cmpQuasiparticle.so` has **zero** occurrences of
 binary without the knobs does not complain: it returns stock geometry, so a
 sweep over pitch produces identical kernels and reads like a physics result.
 
+## cutrap.patch: an energy-dependent Cu trap inside G4CMP
+
+`cutrap.patch` goes on top of `l3trap.patch`. Under `RAD_TRAP_MODEL` it
+replaces the trap islands' fixed absorption with a Cu cascade computed at each
+phonon's energy; without it the build behaves as `l3trap.patch`. It is what
+produced the `c_*` kernels in `src/radchain/data/l3_kernel/runs_cu.jsonl.gz`
+(9,216 runs, 900 configurations).
+
+```bash
+patch -p1 < <repo>/g4cmp/l3trap.patch
+patch -p1 < <repo>/g4cmp/cutrap.patch     # then build as above
+```
+
+| variable | effect |
+|---|---|
+| `RAD_TRAP_MODEL` | unset or `fixed`: the `RAD_TRAP_ABS` behaviour of `l3trap.patch`. `tracked`, `kaplanqp` or `yelton`: the Cu cascade model (`radchain.cu_trap` documents all three) |
+| `RAD_TRAP_THICK_UM` | Cu thickness; must be 1 or 10 under a copper model (the binary refuses anything else) |
+
+Under a copper model a phonon reaching an island enters the Cu with
+probability 0.736 (Yelton et al. 2024, Table I) and otherwise keeps the
+surface's own scattering. Inside, the cascade runs in
+`include/rad_cucascade.hh`, a port of `cu_trap`. Returned phonons at or above
+the cut are re-emitted into the substrate, and lower-energy returns are
+dropped. The cut is 0.3503131 meV, just below 2 Delta(Teff) of the example's Al
+film (Delta0 176 ueV). `radchain.phonon` uses 180 ueV, Yelton's Al gap, as its
+film gap, which is why `cu_trap`'s default cut differs. Each run also writes
+`traptally.txt` with per-call counts. `RAD_CT2_NULL` and `RAD_CT2_KILLQP` are
+test-only switches from the checks this build passed.
+
+`l3_kernel_job.sh` runs the build with `RAD_EXE` pointing at it. It refuses a
+copper model when the binary lacks `cutrap.patch` (a plain `l3trap.patch` build
+would ignore `RAD_TRAP_MODEL` and run fixed absorption), and it refuses the
+test-only switches.
+
+**Checks it passed (Cogitan CT2 stage, 2026-12-15).** The trap is consulted on
+0.735 to 0.736 of island hits, the set rate. All six (model, thickness) cells
+sit slightly below 0.736, about 0.1% low in total, and the cause is not
+established. Per-call absorption inside the full simulation matched each model
+run alone in 30 of 30 (model, thickness, energy) cells, within 0.008. Four
+fixed-mode test runs reproduced their shipped records in every field except
+wall time.
+
+Teardown can abort (glibc heap message, rc 134) or segfault (rc 139) after all
+output is written. This happened in 2 of 11,520 runs: one heap abort (a copper
+run), which repeated with identical output in 3 of 3 attempts, and one segfault
+(a fixed-mode run), accepted after complete output. The heap abort failed the
+stage's exit rule as first written; the rule was amended to accept it before
+any result was computed. A rerun does not help a heap abort.
+`l3_kernel_job.sh` stops on a non-zero exit before scoring and leaves the step
+file in the job folder: score it with `python -m radchain.score_kernel` (same
+arguments as the script) before any rerun, because a rerun deletes the job
+folder.
+
 ## Guards in `l3_kernel_job.sh`
 
 | exit | condition |
 |---|---|
 | 2 | not exactly seven arguments, or a tag that is empty or not letters, digits, `.`, `_`, `-` (checked before any folder is deleted) |
-| 3 | a `RAD_*` geometry variable is set but the detector library has no knobs |
+| 2 | `RAD_CT2_NULL` or `RAD_CT2_KILLQP` is set (test-only switches) |
+| 3 | a `RAD_*` geometry variable is set but the detector library has no knobs, or `RAD_TRAP_MODEL` names a copper model but the library lacks `cutrap.patch` |
 | 4 | `libG4cmp.so` resolves outside the `-1141` install |
 | 5 | no G4CMP macro at `RAD_BASE_MAC` (default: `g4cmp/base.mac`) |
 

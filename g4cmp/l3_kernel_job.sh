@@ -52,8 +52,8 @@ export LD_LIBRARY_PATH=$G4CMP_PREFIX/lib:$LD_LIBRARY_PATH
 source "$GEANT4_PREFIX/bin/geant4.sh"
 
 # ---------------------------------------------------------------- preflight
-# Two traps that each cost a wrong conclusion. Both are cheap to check and
-# neither announces itself at runtime, so check them before burning core-hours.
+# Traps that each cost a wrong conclusion. All are cheap to check and
+# none announces itself at runtime, so check them before burning core-hours.
 #
 # 1. A binary whose detector library lacks the knobs ignores every RAD_*
 #    geometry variable (traps, thickness, die size, film, housing) and returns
@@ -70,6 +70,19 @@ if [ -n "${RAD_TRAP_PITCH_MM:-}${RAD_TRAP_FRAC:-}${RAD_TRAP_ABS:-}${RAD_TRAP_THI
     echo "       Apply g4cmp/l3trap.patch and rebuild." >&2
     exit 3
   fi
+fi
+# 3. A binary without cutrap.patch ignores RAD_TRAP_MODEL and runs fixed
+#    absorption, so runs tagged as Cu-trap runs would not be.
+if [ -n "${RAD_TRAP_MODEL:-}" ] && [ "$RAD_TRAP_MODEL" != fixed ]; then
+  if ! strings "$SO" 2>/dev/null | grep -q RAD_TRAP_MODEL; then
+    echo "FATAL: RAD_TRAP_MODEL=$RAD_TRAP_MODEL set but $SO lacks cutrap.patch." >&2
+    echo "       It would run fixed absorption. Apply g4cmp/cutrap.patch and rebuild." >&2
+    exit 3
+  fi
+fi
+if [ -n "${RAD_CT2_NULL:-}${RAD_CT2_KILLQP:-}" ]; then
+  echo "FATAL: RAD_CT2_NULL / RAD_CT2_KILLQP are test-only switches; unset them." >&2
+  exit 2
 fi
 RESOLVED=$(ldd "$EXE" 2>/dev/null | awk '/libG4cmp\.so/ {print $3}')
 case "$RESOLVED" in

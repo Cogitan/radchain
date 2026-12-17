@@ -106,7 +106,9 @@ class Geometry:
     """Willow-class qubit grid. ``phonon`` is passed to the phonon backend.
 
     With the default G4CMP backend it takes ``thickness_mm`` and, optionally,
-    ``trap_pitch_mm``, ``trap_coverage``, ``trap_absorption`` and ``nearest``.
+    ``trap_pitch_mm``, ``trap_coverage``, ``trap_absorption`` and ``nearest``,
+    or ``trap_model`` and ``cu_um`` in place of ``trap_absorption`` for a Cu
+    trap whose absorption depends on phonon energy (see `radchain.phonon`).
     If ``phonon`` is None, ``{"thickness_mm": thickness_mm}`` is used.
     """
     thickness_mm: float = 0.381

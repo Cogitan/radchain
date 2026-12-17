@@ -274,6 +274,14 @@ def main():
     ap.add_argument("--trap-pitch", type=float, default=0.0)
     ap.add_argument("--trap-coverage", type=float, default=0.0)
     ap.add_argument("--trap-absorption", type=float, default=0.0)
+    ap.add_argument("--trap-model", default=None,
+                    choices=("tracked", "kaplanqp", "yelton"),
+                    help="Cu trap islands with energy-dependent absorption "
+                         "from this cascade model (needs --cu-um; replaces "
+                         "--trap-absorption)")
+    ap.add_argument("--cu-um", type=float, default=None,
+                    help="Cu island thickness in um for --trap-model "
+                         "(recorded: 1 and 10)")
     ap.add_argument("--nearest", action="store_true",
                     help="use the nearest simulated G4CMP configuration")
     ap.add_argument("--k", type=float, default=None,
@@ -288,6 +296,8 @@ def main():
     phonon = {"thickness_mm": a.thickness, "trap_pitch_mm": a.trap_pitch,
               "trap_coverage": a.trap_coverage,
               "trap_absorption": a.trap_absorption, "nearest": a.nearest}
+    if a.trap_model is not None or a.cu_um is not None:
+        phonon.update(trap_model=a.trap_model, cu_um=a.cu_um)
     k = a.k
     if k is None and a.fit_k_reference is not None:
         ref = {"thickness_mm": a.fit_k_reference, "nearest": a.nearest}
@@ -310,6 +320,10 @@ def main():
     ys = rng.uniform(-h, h, a.events)
     jobs = [(i, float(es[i]), float(xs[i]), float(ys[i]), a.d, a.shots,
              a.conv, not a.noecho, 1000 + 7 * i) for i in range(a.events)]
+    # Resolve the kernel here first: an error raised inside the Pool's
+    # initializer respawns the worker forever instead of printing.
+    from radchain import phonon as ph
+    ph.get_backend(a.backend).film_hits(n_phonons=1, seed=a.seed, **phonon)
     t0 = time.time()
     with Pool(a.workers, initializer=_init, initargs=(a.d, a.nph, a.seed, a.backend, phonon, k)) as p:
         rows = []
@@ -320,6 +334,8 @@ def main():
                       flush=True)
     rows.sort(key=lambda r: r["i"])
     tag = a.tag or f"d{a.d}_conv{a.conv}_{'noecho' if a.noecho else 'echo'}"
+    if not a.tag and a.trap_model is not None:
+        tag += f"_cu{a.trap_model}{a.cu_um:g}"
     out = {"d": a.d, "shots": a.shots, "conv": a.conv, "echo": not a.noecho,
            "p_base": P_BASE, "k_khz_per_keV": k,
            "backend": a.backend or "g4cmp-kernel", "phonon": phonon, "events": rows, "seconds": time.time() - t0}

@@ -28,6 +28,9 @@ L3 = DATA / "l3_kernel"
 
 RUNS = L3 / "runs.jsonl"
 
+#: The copper-trap kernel record (`c_*` runs, CT2 stage), gzipped JSONL.
+RUNS_CU = L3 / "runs_cu.jsonl.gz"
+
 
 def env_files(source: str, thickness_mm: float) -> list[str]:
     """Device 1 spectra for one source at one thickness.

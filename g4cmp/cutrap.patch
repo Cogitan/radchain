@@ -1,0 +1,754 @@
+cutrap.patch: an energy-dependent Cu trap for G4CMP's examples/quasiparticle,
+applied on top of l3trap.patch. SPDX-License-Identifier: GPL-3.0
+A modification of G4CMP files, distributed under GPL-3.0 like G4CMP itself;
+see g4cmp/NOTICE and g4cmp/COPYING. patch(1) and git apply ignore this header.
+
+diff -ruN -x build -x '*.orig' a/include/CT2Actions.hh b/include/CT2Actions.hh
+--- a/include/CT2Actions.hh
++++ b/include/CT2Actions.hh
+@@ -0,0 +1,59 @@
++// CT2Actions.hh: CT2 user actions for radchain's l3trap example (PREREG-CT2 s.3.2).
++// SPDX-License-Identifier: GPL-3.0 (part of a modified G4CMP example; see radchain g4cmp/NOTICE).
++//
++//   CT2Stack   G4CMPStackingAction subclass that kills QP tracks; installed only under
++//              RAD_CT2_KILLQP=1 (gate K0h). Otherwise the stock G4CMPStackingAction is used.
++//   CT2::OnStep (CT2OnStep.hh) the geometric trap-hit rule; every mode; no random numbers.
++//   CT2Event   per-event "CT2EV <event>" line in run.out; every mode.
++//   CT2Run     writes traptally.txt with an END line at end of run; every mode.
++#ifndef CT2_ACTIONS_HH
++#define CT2_ACTIONS_HH 1
++
++#include "CT2Trap.hh"
++#include "G4CMPStackingAction.hh"
++#include "G4UserEventAction.hh"
++#include "G4UserRunAction.hh"
++#include "G4Event.hh"
++#include "G4Run.hh"
++#include <iostream>
++
++namespace CT2 {
++// Defined in CT2OnStep.hh, included only by QuasiparticleSteppingAction.cc
++// (G4CMPTrackUtils.hh has no include guard, so it may appear once per file).
++void OnStep(const G4Step* step);
++inline bool KillQPEnv() { return EnvIs("RAD_CT2_KILLQP", "1"); }
++}  // namespace CT2
++
++class CT2Stack : public G4CMPStackingAction {
++public:
++  G4ClassificationOfNewTrack ClassifyNewTrack(const G4Track* t) override {
++    G4ClassificationOfNewTrack c = G4CMPStackingAction::ClassifyNewTrack(t);
++    if (c == fKill) return c;
++    if (G4CMP::IsQP(t)) return fKill;
++    return c;
++  }
++};
++
++class CT2Event : public G4UserEventAction {
++public:
++  void EndOfEventAction(const G4Event* ev) override {
++    ++CT2::T().events;
++    G4cout << "CT2EV " << ev->GetEventID() << G4endl;
++    std::cout.flush();
++  }
++};
++
++class CT2Run : public G4UserRunAction {
++public:
++  void EndOfRunAction(const G4Run*) override {
++    CT2::Tally& t = CT2::T();
++    if (CT2::Cfg().copper) {
++      int allNull = 1;
++      for (const CT2::RadCuTrapElectrode* e : CT2::Registry()) if (!e->KaplanNull()) allNull = 0;
++      t.kqpNullAtEnd = CT2::Registry().empty() ? -1 : allNull;
++    }
++    t.Write("traptally.txt");
++  }
++};
++
++#endif
+diff -ruN -x build -x '*.orig' a/include/CT2OnStep.hh b/include/CT2OnStep.hh
+--- a/include/CT2OnStep.hh
++++ b/include/CT2OnStep.hh
+@@ -0,0 +1,35 @@
++// CT2OnStep.hh: CT2::OnStep, the geometric trap-hit rule (PREREG-CT2 s.3.2; Y3's rule).
++// Include once, after G4CMPTrackUtils.hh, in QuasiparticleSteppingAction.cc only.
++// SPDX-License-Identifier: GPL-3.0
++// A hit: a phonon step from the volume "SiliconChip" into "TrapIsland" that ends on the
++// geometric boundary. Energy = pre-step kinetic energy. No random numbers.
++// Under RAD_CT2_KILLQP=1 (gate K0h only) every phonon boundary step also prints
++// "CT2K0H <pre volume> <post volume> <hit 0|1>", as Y3's K0h lines did.
++#ifndef CT2_ONSTEP_HH
++#define CT2_ONSTEP_HH 1
++#include "CT2Actions.hh"
++#include "G4VPhysicalVolume.hh"
++namespace CT2 {
++inline void OnStep(const G4Step* step) {
++  const G4Track* t = step->GetTrack();
++  if (!G4CMP::IsPhonon(t)) return;
++  const G4StepPoint* pre = step->GetPreStepPoint();
++  const G4StepPoint* post = step->GetPostStepPoint();
++  if (post->GetStepStatus() != fGeomBoundary) return;
++  const G4VPhysicalVolume* prePV = pre->GetPhysicalVolume();
++  const G4VPhysicalVolume* postPV = post->GetPhysicalVolume();
++  const bool hit = prePV && postPV && prePV->GetName() == "SiliconChip"
++                   && postPV->GetName() == "TrapIsland";
++  if (Cfg().killqp) {
++    G4cout << "CT2K0H " << (prePV ? prePV->GetName() : G4String("null")) << " "
++           << (postPV ? postPV->GetName() : G4String("null")) << " " << (hit ? 1 : 0) << G4endl;
++  }
++  if (!hit) return;
++  Tally& tl = T();
++  const G4double E = pre->GetKineticEnergy();
++  ++tl.hits;
++  tl.hitSpec.Add(E);
++  if (E >= CutE()) { ++tl.hitsCut; tl.sHit_meV += G42MeV(E); }
++}
++}  // namespace CT2
++#endif
+diff -ruN -x build -x '*.orig' a/include/CT2Trap.hh b/include/CT2Trap.hh
+--- a/include/CT2Trap.hh
++++ b/include/CT2Trap.hh
+@@ -0,0 +1,338 @@
++// CT2Trap.hh: the CT2 copper trap for radchain's l3trap example (PREREG-CT2 s.3.2, frozen r3
++// 2026-12-14). Knob parsing, the trap tally, RadCuTrapElectrode and the copper surface.
++// SPDX-License-Identifier: GPL-3.0 (uses and subclasses G4CMP; see radchain g4cmp/NOTICE).
++//
++// RAD_TRAP_MODEL unset or "fixed": the record behaviour; the tally and hit rule still run and
++//   draw no random numbers.
++// RAD_TRAP_MODEL = tracked | kaplanqp | yelton: the trap surface keeps its 520/350 GHz scattering
++//   with pAbs 0, pRefl 1, and carries a RadCuTrapElectrode (filmAbsorption 0.736). A hit enters the
++//   copper with probability 0.736 (stock IsNearElectrode); the electrode runs rad_cucascade.hh and
++//   hands the returned phonons (all >= cut) to the stock emission branches.
++// Test-only: RAD_CT2_NULL=1 (gate K0z: filmAbsorption 1, cascade skipped, deposit E_in, no
++//   returns); RAD_CT2_KILLQP=1 (gate K0h: QP tracks killed at stacking). Both need a copper model.
++#ifndef CT2_TRAP_HH
++#define CT2_TRAP_HH 1
++
++#include "rad_cucascade.hh"
++#include "G4CMPPhononElectrode.hh"
++#include "G4CMPSurfaceProperty.hh"
++#include "G4CMPUtils.hh"
++#include "G4MaterialPropertiesTable.hh"
++#include "G4ParticleChange.hh"
++#include "G4Track.hh"
++#include "G4Step.hh"
++#include "G4SystemOfUnits.hh"
++#include "Randomize.hh"
++#include "G4ios.hh"
++#include <cerrno>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <cxxabi.h>
++#include <string>
++#include <typeinfo>
++#include <vector>
++
++namespace CT2 {
++
++constexpr double kCutMeV = 0.3503131;              // s.2.4: just below 2 Delta(Teff) of the Al film
++constexpr double kFilmAbs = radct2::kPSiCu;         // 0.736
++constexpr int NBIN = 60;                            // log bins 1 ueV .. 40 meV, plus under/overflow
++inline double MeV2G4(double e_meV) { return e_meV * 1.e-3 * CLHEP::eV; }
++inline double G42MeV(double e) { return e / (1.e-3 * CLHEP::eV); }
++inline double CutE() { return MeV2G4(kCutMeV); }
++
++[[noreturn]] inline void Fatal(const std::string& msg) {
++  std::fprintf(stderr, "RAD CT2 ERROR: %s\n", msg.c_str());
++  std::fflush(stderr);
++  std::exit(3);
++}
++
++inline bool EnvIs(const char* k, const char* v) {
++  const char* s = std::getenv(k);
++  return s && std::strcmp(s, v) == 0;
++}
++
++// Parsed once, at detector construction (before any event). Refusals exit 3 with a named error.
++struct Config {
++  bool copper = false;
++  radct2::Model model = radct2::Model::kTracked;
++  double d_um = 1.0;
++  bool null = false;
++  bool killqp = false;
++};
++
++inline Config& Cfg() { static Config c; return c; }
++
++inline void ParseConfig() {
++  Config& c = Cfg();
++  const char* mC = std::getenv("RAD_TRAP_MODEL");
++  if (mC && !*mC) Fatal("RAD_TRAP_MODEL is set but empty (unset it, or set fixed, tracked, kaplanqp or yelton)");
++  const std::string m = mC ? mC : "";
++  if (m.empty() || m == "fixed") {
++    c.copper = false;
++  } else if (radct2::ParseModel(m, c.model)) {
++    c.copper = true;
++  } else {
++    Fatal("RAD_TRAP_MODEL='" + m + "' is not fixed, tracked, kaplanqp or yelton");
++  }
++  c.null = EnvIs("RAD_CT2_NULL", "1");
++  c.killqp = EnvIs("RAD_CT2_KILLQP", "1");
++  if (std::getenv("RAD_CT2_NULL") && !c.null) Fatal("RAD_CT2_NULL must be 1 or unset");
++  if (std::getenv("RAD_CT2_KILLQP") && !c.killqp) Fatal("RAD_CT2_KILLQP must be 1 or unset");
++  if (!c.copper) {
++    if (c.null) Fatal("RAD_CT2_NULL needs a copper RAD_TRAP_MODEL");
++    if (c.killqp) Fatal("RAD_CT2_KILLQP needs a copper RAD_TRAP_MODEL");
++    return;
++  }
++  const char* th = std::getenv("RAD_TRAP_THICK_UM");
++  if (!th || !*th) Fatal("RAD_TRAP_THICK_UM must be set to 1 or 10 under a copper model (it is unset)");
++  char* end = nullptr;
++  errno = 0;
++  const double v = std::strtod(th, &end);
++  if (errno || end == th || *end != '\0' || !(v == 1.0 || v == 10.0))
++    Fatal(std::string("RAD_TRAP_THICK_UM must be 1 or 10 under a copper model (it is '") + th + "')");
++  c.d_um = v;
++  if (const char* ab = std::getenv("RAD_TRAP_ABS"))
++    Fatal(std::string("RAD_TRAP_ABS must be unset under a copper model (it is '") + ab + "')");
++}
++
++inline const char* ModelLabel() {
++  return Cfg().copper ? radct2::ModelName(Cfg().model) : "fixed";
++}
++
++struct Spec {
++  double num[NBIN + 2] = {0};
++  double en[NBIN + 2] = {0};
++  void Add(double E) {
++    const double lo = std::log(1.e-6 * CLHEP::eV), hi = std::log(40.e-3 * CLHEP::eV);
++    int b;
++    if (E < 1.e-6 * CLHEP::eV) b = 0;
++    else if (E >= 40.e-3 * CLHEP::eV) b = NBIN + 1;
++    else {
++      b = 1 + (int)std::floor((std::log(E) - lo) / (hi - lo) * NBIN);
++      if (b < 1) b = 1;
++      if (b > NBIN) b = NBIN;
++    }
++    num[b] += 1.;
++    en[b] += E;
++  }
++  void Write(FILE* f, const char* name) const {
++    std::fprintf(f, "%s_num", name);
++    for (int i = 0; i < NBIN + 2; ++i) std::fprintf(f, " %.0f", num[i]);
++    std::fprintf(f, "\n%s_en_eV", name);
++    for (int i = 0; i < NBIN + 2; ++i) std::fprintf(f, " %.12e", en[i] / CLHEP::eV);
++    std::fprintf(f, "\n");
++  }
++};
++
++// per call with E_in >= cut: E_in, returned count, K_call, and the particle-change reads
++// (E_dep(pc), sum and count of created secondaries) and the branch (a abs, e esc, k kill)
++struct CallRec { double ein_meV; int nret; double K; double edepPc; double secSum; int nsec; char br; };
++
++struct Tally {
++  long events = 0;
++  // geometric hits (Y3 rule) and those at or above the cut
++  long hits = 0, hitsCut = 0;
++  double sHit_meV = 0.;
++  // electrode calls and stock branches
++  long calls = 0, nAbs = 0, nEsc = 0, nKill = 0;
++  long callsCut = 0;
++  double sAbs_meV = 0.;
++  std::vector<CallRec> rec;                          // every call with E_in >= cut
++  Spec hitSpec, callSpec, retSpec;
++  // particle-change reads and K0q checks
++  long qSumRet = 0, qCons = 0, qSecCut = 0, qEscE = 0, qCount = 0;
++  double qViolEin_meV = 0.;
++  double maxRelCons = 0.;                            // max |E_in - E_dep(pc) - sum(sec)| / E_in
++  double minSec_meV = -1.;                           // smallest created secondary
++  long clampN = 0; double clampMaxRel = 0.;          // rounding clamps in [-1e-12 E_in, 0)
++  long clampBad = 0;                                 // E_dep below -1e-12 E_in
++  long typeBad = 0; std::string typeName;            // electrode dynamic type
++  long kqpNonNull = 0;                               // calls with kaplanQP constructed
++  int kqpNullAtEnd = -1;                             // set by the run action
++
++  void Write(const char* path) const {
++    FILE* f = std::fopen(path, "w");
++    if (!f) { G4cerr << "RAD CT2 ERROR: cannot write " << path << G4endl; return; }
++    const Config& c = Cfg();
++    std::fprintf(f, "CT2TALLY v1\n");
++    std::fprintf(f, "mode %s\n", c.copper ? radct2::ModelName(c.model) : "fixed");
++    if (c.copper) std::fprintf(f, "d_um %.17g\n", c.d_um);
++    else std::fprintf(f, "d_um NA\n");
++    std::fprintf(f, "cut_meV %.17g\nnull %d\nkillqp %d\n", kCutMeV, c.null ? 1 : 0, c.killqp ? 1 : 0);
++    std::fprintf(f, "events %ld\n", events);
++    std::fprintf(f, "hits %ld\nhits_cut %ld\nS_hit_meV %.17g\n", hits, hitsCut, sHit_meV);
++    std::fprintf(f, "calls %ld\nbranch_abs %ld\nbranch_esc %ld\nbranch_kill %ld\n", calls, nAbs, nEsc, nKill);
++    std::fprintf(f, "calls_cut %ld\nS_abs_meV %.17g\n", callsCut, sAbs_meV);
++    hitSpec.Write(f, "hitspec");
++    callSpec.Write(f, "callspec");
++    retSpec.Write(f, "retspec");
++    std::fprintf(f, "q_sumret %ld\nq_cons %ld\nq_seccut %ld\nq_escE %ld\nq_count %ld\nq_viol_Ein_meV %.17g\n",
++                 qSumRet, qCons, qSecCut, qEscE, qCount, qViolEin_meV);
++    std::fprintf(f, "max_rel_cons %.17g\nmin_sec_meV %.17g\n", maxRelCons, minSec_meV);
++    std::fprintf(f, "clamp %ld %.17g\nclamp_bad %ld\n", clampN, clampMaxRel, clampBad);
++    std::fprintf(f, "electrode_type %s\ntype_bad %ld\n", typeName.empty() ? "none" : typeName.c_str(), typeBad);
++    std::fprintf(f, "kaplanqp_nonnull_calls %ld\nkaplanqp_null_at_end %d\n", kqpNonNull, kqpNullAtEnd);
++    std::fprintf(f, "ncall_records %zu\n", rec.size());
++    std::fprintf(f, "# c E_in_meV n_returned K_call Edep_pc_meV sec_sum_meV n_sec branch\n");
++    for (const CallRec& r : rec)
++      std::fprintf(f, "c %.17g %d %.17g %.17g %.17g %d %c\n", r.ein_meV, r.nret, r.K, r.edepPc,
++                   r.secSum, r.nsec, r.br);
++    std::fprintf(f, "END\n");
++    std::fclose(f);
++  }
++};
++
++inline Tally& T() { static Tally t; return t; }
++
++class RadCuTrapElectrode;
++inline std::vector<const RadCuTrapElectrode*>& Registry() {
++  static std::vector<const RadCuTrapElectrode*> r;
++  return r;
++}
++
++class RadCuTrapElectrode : public G4CMPPhononElectrode {
++public:
++  RadCuTrapElectrode(radct2::Model m, double d_um, double cut_meV, bool null)
++    : model(m), dUm(d_um), cutMeV(cut_meV), nullMode(null) { Registry().push_back(this); }
++  RadCuTrapElectrode(const RadCuTrapElectrode& o)
++    : G4CMPPhononElectrode(o), model(o.model), dUm(o.dUm), cutMeV(o.cutMeV), nullMode(o.nullMode) {
++    Registry().push_back(this);
++  }
++  ~RadCuTrapElectrode() override {
++    auto& r = Registry();
++    for (auto it = r.begin(); it != r.end(); ++it) if (*it == this) { r.erase(it); break; }
++  }
++  G4CMPVElectrodePattern* Clone() const override { return new RadCuTrapElectrode(*this); }
++
++  bool KaplanNull() const { return kaplanQP == nullptr; }
++  double DUm() const { return dUm; }
++  double CutMeV() const { return cutMeV; }
++  radct2::Model GetModel() const { return model; }
++
++  void AbsorbAtElectrode(const G4Track& track, const G4Step& step,
++                         G4ParticleChange& pc) const override {
++    const G4double Ein = GetKineticEnergy(track);
++    const double ein_meV = G42MeV(Ein);
++    double dep_meV;
++    if (nullMode) {                                  // K0z: deposit everything, return nothing
++      buf.clear();
++      dep_meV = ein_meV;
++    } else {
++      dep_meV = radct2::Cascade(model, ein_meV, dUm, cutMeV, *G4Random::getTheEngine(), buf);
++    }
++    Tally& t = T();
++    // rounding rule (s.3.2)
++    if (dep_meV < 0.) {
++      const double rel = -dep_meV / ein_meV;
++      if (rel <= 1e-12) { ++t.clampN; if (rel > t.clampMaxRel) t.clampMaxRel = rel; }
++      else ++t.clampBad;
++      dep_meV = 0.;
++    }
++    phononEnergies.clear();
++    for (double e : buf) phononEnergies.push_back(MeV2G4(e));
++    const G4double Edep = MeV2G4(dep_meV);
++    const bool esc = !(Edep > 0. || phononEnergies.size() > 1) && phononEnergies.size() == 1;
++    // stock branches, unchanged (G4CMPPhononElectrode::AbsorbAtElectrode)
++    if (Edep > 0. || phononEnergies.size() > 1) {
++      ProcessAbsorption(track, step, Edep, pc);
++    } else if (phononEnergies.size() == 1) {
++      ProcessReflection(track, step, pc);
++    } else {
++      pc.ProposeTrackStatus(fStopAndKill);
++      pc.ProposeEnergy(0.);
++    }
++    Record(t, track, Ein, ein_meV, esc, pc);
++  }
++
++private:
++  void Record(Tally& t, const G4Track&, G4double Ein, double ein_meV, bool esc,
++              const G4ParticleChange& pc) const {
++    ++t.calls;
++    char br;
++    if (esc) { ++t.nEsc; br = 'e'; }
++    else if (!buf.empty() || G42MeV(pc.GetNonIonizingEnergyDeposit()) > 0.) { ++t.nAbs; br = 'a'; }
++    else { ++t.nKill; br = 'k'; }
++    t.callSpec.Add(Ein);
++    double ret_meV = 0.;
++    for (double e : buf) { ret_meV += e; t.retSpec.Add(MeV2G4(e)); }
++    // particle-change reads
++    const double edepPc = G42MeV(pc.GetNonIonizingEnergyDeposit());
++    const int nsec = pc.GetNumberOfSecondaries();
++    double secSum = 0.;
++    bool bad = false;
++    for (int i = 0; i < nsec; ++i) {
++      const double e = G42MeV(pc.GetSecondary(i)->GetKineticEnergy());
++      secSum += e;
++      if (t.minSec_meV < 0. || e < t.minSec_meV) t.minSec_meV = e;
++      if (e < cutMeV) { ++t.qSecCut; bad = true; }
++    }
++    if (ein_meV >= cutMeV) {
++      ++t.callsCut;
++      t.sAbs_meV += ein_meV - ret_meV;
++      t.rec.push_back(CallRec{ein_meV, (int)buf.size(), 1.0 - ret_meV / ein_meV, edepPc, secSum, nsec, br});
++    }
++    if (ret_meV > ein_meV * (1. + 1e-12)) { ++t.qSumRet; bad = true; }
++    if (esc) {
++      // The stock reflection branch leaves the proposed energy at the track's (it never changes
++      // it), so this check guards against a future change, not a known failure mode.
++      if (std::fabs(G42MeV(pc.GetEnergy()) - ein_meV) > 1e-12 * ein_meV) { ++t.qEscE; bad = true; }
++    } else {
++      const double rel = std::fabs(ein_meV - edepPc - secSum) / ein_meV;
++      if (rel > t.maxRelCons) t.maxRelCons = rel;
++      if (rel > 1e-12) { ++t.qCons; bad = true; }
++      if (nsec != (int)buf.size()) { ++t.qCount; bad = true; }
++    }
++    if (bad) t.qViolEin_meV += ein_meV;
++    // dynamic type and the unused KaplanQP
++    const char* mangled = typeid(*this).name();
++    int st = 0;
++    char* dem = abi::__cxa_demangle(mangled, nullptr, nullptr, &st);
++    const std::string nm = (st == 0 && dem) ? dem : mangled;
++    std::free(dem);
++    if (t.typeName.empty()) t.typeName = nm;
++    if (nm != "CT2::RadCuTrapElectrode" || nm != t.typeName) ++t.typeBad;
++    if (kaplanQP) ++t.kqpNonNull;
++  }
++
++  radct2::Model model;
++  double dUm, cutMeV;
++  bool nullMode;
++  mutable std::vector<double> buf;                   // returned energies, meV
++};
++
++// Copper trap surface: the record trap surface's flags with pAbs 0, its 520/350 GHz scattering,
++// filmAbsorption 0.736 (1 under RAD_CT2_NULL), and a RadCuTrapElectrode.
++// Flags (qAbs,qRefl,eMinK,hMinK, pAbs,pRefl,pSpec,pMinK, qpAbs,qpRefl) = (0,1,0,0, 0,1,0,0, 0,1).
++inline G4CMPSurfaceProperty* MakeCuSurface(const G4String& name) {
++  const Config& c = Cfg();
++  auto s = new G4CMPSurfaceProperty(name, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
++  const G4double ghz = 1e9 * CLHEP::hertz;
++  const std::vector<G4double> anh = {0, 0, 0, 0, 0, 1.51e-14};
++  const std::vector<G4double> empty = {};
++  s->AddScatteringProperties(520., 350., anh, empty, empty, ghz, ghz, ghz);
++  auto mpt = s->GetPhononMaterialPropertiesTablePointer();
++  G4CMP::UpdateMPT(mpt, "filmAbsorption", c.null ? 1.0 : kFilmAbs);
++  s->SetPhononElectrode(new RadCuTrapElectrode(c.model, c.d_um, kCutMeV, c.null));
++  return s;
++}
++
++// Construction print (gate K0m): values read back from the surface and its electrode.
++inline void PrintCuSurface(G4CMPSurfaceProperty* s) {
++  auto m = s->GetPhononMaterialPropertiesTablePointer();
++  auto g = [m](const char* k) { return m->ConstPropertyExists(k) ? m->GetConstProperty(k) : -999.; };
++  const RadCuTrapElectrode* e = Registry().empty() ? nullptr : Registry().front();
++  char line[400];
++  std::snprintf(line, sizeof line,
++                "RAD CT2 model=%s d_um=%.10g cut_meV=%.10g filmAbsorption=%.10g pAbs=%.10g pRefl=%.10g%s",
++                e ? radct2::ModelName(e->GetModel()) : "none", e ? e->DUm() : -1.,
++                e ? e->CutMeV() : -1., g("filmAbsorption"), g("absProb"), g("reflProb"),
++                Cfg().null ? " NULL" : "");
++  G4cout << line << G4endl;
++}
++
++}  // namespace CT2
++
++#endif
+diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascade.hh
+--- a/include/rad_cucascade.hh
++++ b/include/rad_cucascade.hh
+@@ -0,0 +1,203 @@
++// rad_cucascade.hh: radchain's three Cu-trap cascade models in C++ (PREREG-CT2 s.3.1, frozen r3
++// 2026-12-14). A header-only port of radchain.cu_trap (option 1; sha256 2a579de3...), itself a
++// port of the Yelton Y1 stage's frozen Python arms (y1/arms.py).
++// SPDX-License-Identifier: GPL-3.0 (built into a modified G4CMP example; see radchain g4cmp/NOTICE).
++//
++// Units: meV and um throughout. No Geant4 units appear here; the electrode converts.
++// Random numbers: CLHEP engine flat() only. MixMax returns values in (0, 1], so -m log(flat()) is
++// a finite exponential with mean m. Beta(2, 3) is the 2nd smallest of 4 uniforms.
++//
++// API (s.3.1):
++//   double Cascade(Model m, double E_meV, double d_um, double cut_meV,
++//                  CLHEP::HepRandomEngine& eng, std::vector<double>& out_meV)
++// clears out_meV, fills it with the returned phonon energies at or above cut_meV, and returns the
++// deposit E - sum(out). Below the cut (E < cut) it makes no random draw, returns nothing and
++// deposits E. CascadeEx also reports whether the incident phonon itself came back (incident
++// escape in the escape-rule models, a first flight back to the Si in the tracked model), which
++// cu_trap leaves out of returned_mean_meV.
++//
++// Equality with cu_trap is statistical, not bitwise: cu_trap draws in vectorised batches, this
++// code draws per phonon. The steps and constants are the same.
++#ifndef RAD_CUCASCADE_HH
++#define RAD_CUCASCADE_HH 1
++
++#include "CLHEP/Random/RandomEngine.h"
++#include <algorithm>
++#include <cmath>
++#include <string>
++#include <vector>
++
++namespace radct2 {
++
++enum class Model { kTracked, kKaplanQP, kYelton };
++
++constexpr double kT0 = 0.432;          // ns meV: Cu phonon lifetime 1/Gamma(E) = T0 / E
++constexpr double kVS = 2.61;           // um/ns: single speed of the escape-rule models
++constexpr double kDeltaCu = 1e-3;      // meV: the 1 ueV gap standing in for a normal metal
++constexpr double kSiDOS[3] = {0.093, 0.531, 0.376};        // L, ST, FT shares (G4CMP Si)
++constexpr double kCuDOS[3] = {0.0565, 0.47175, 0.47175};   // Debye 1/v^3 weights for Cu
++constexpr double kVMode[3] = {4.828, 2.38, 2.38};          // um/ns: Cu L and T (Yelton Table I)
++constexpr double kPSiCu = 0.736;       // Si-to-Cu factor: used by the electrode, not here
++constexpr double kMuMin = 1e-12;       // floor on |cos| as in cu_trap
++
++inline bool ParseModel(const std::string& s, Model& m) {
++  if (s == "tracked") { m = Model::kTracked; return true; }
++  if (s == "kaplanqp") { m = Model::kKaplanQP; return true; }
++  if (s == "yelton") { m = Model::kYelton; return true; }
++  return false;
++}
++
++inline const char* ModelName(Model m) {
++  switch (m) {
++    case Model::kTracked: return "tracked";
++    case Model::kKaplanQP: return "kaplanqp";
++    case Model::kYelton: return "yelton";
++  }
++  return "?";
++}
++
++namespace detail {
++
++inline double Expo(CLHEP::HepRandomEngine& eng, double mean) {
++  return -mean * std::log(eng.flat());
++}
++
++// Beta(2, 3): the 2nd smallest of 2 + 3 - 1 = 4 uniforms.
++inline double Beta23(CLHEP::HepRandomEngine& eng) {
++  double u[4] = {eng.flat(), eng.flat(), eng.flat(), eng.flat()};
++  std::sort(u, u + 4);
++  return u[1];
++}
++
++// Mode by cumulative shares (cu_trap normalises by the sum).
++inline int PickMode(CLHEP::HepRandomEngine& eng, const double* dos) {
++  const double s = dos[0] + dos[1] + dos[2];
++  const double u = eng.flat() * s;
++  if (u < dos[0]) return 0;
++  if (u < dos[0] + dos[1]) return 1;
++  return 2;
++}
++
++// Emission ~ Omega^2 (KaplanQP form, also the tracked model's): Ee * U^(1/3).
++inline double EmitSq(CLHEP::HepRandomEngine& eng, double Ee) {
++  return Ee * std::pow(eng.flat(), 1.0 / 3.0);
++}
++
++// Path factors in units of d for a phonon emitted inside the film.
++inline double PathKqp(CLHEP::HepRandomEngine& eng) {
++  const double f = (eng.flat() < 0.5) ? 0.5 : 1.5;
++  return f / std::cos(eng.flat() * 1.47);
++}
++inline double PathYelton(CLHEP::HepRandomEngine& eng) {
++  return (eng.flat() < 0.5) ? 1.0 : 3.0;
++}
++
++// Escape-rule models (cu_trap._run_escape), one incident phonon.
++inline void RunEscape(Model m, double E, double d, double cut, CLHEP::HepRandomEngine& eng,
++                      std::vector<double>& out, bool& incident) {
++  const double lam0 = kVS * kT0;
++  if (eng.flat() < std::exp(-4.0 * d * E / lam0)) {   // incident escape
++    out.push_back(E);
++    incident = true;
++    return;
++  }
++  std::vector<double> film(1, E), fresh;
++  while (!film.empty()) {
++    fresh.clear();
++    for (double e : film) {                             // each breaks one pair, split uniformly
++      const double u = eng.flat();
++      double ex[2] = {u * e, (1.0 - u) * e};
++      for (double x : ex) {
++        while (x >= cut) {                              // drop excitations below the cut
++          const double ph = (m == Model::kYelton) ? x * Beta23(eng) : EmitSq(eng, x);
++          x -= ph;
++          if (ph >= cut) fresh.push_back(ph);
++        }
++      }
++    }
++    film.clear();
++    for (double pe : fresh) {
++      const double f = (m == Model::kYelton) ? PathYelton(eng) : PathKqp(eng);
++      if (eng.flat() < std::exp(-f * d * pe / lam0)) out.push_back(pe);
++      else film.push_back(pe);
++    }
++  }
++}
++
++// Tracked model (cu_trap._run_tracked), one incident phonon. Phonons fly in 3D; pair breaks
++// happen at depth; the excitations keep their birth depth.
++struct Ph { double e, z, mu, v; bool first; };
++
++inline void RunTracked(double E, double d, double cut, CLHEP::HepRandomEngine& eng,
++                       std::vector<double>& out, bool& incident) {
++  std::vector<Ph> flights, fresh;
++  std::vector<double> bz, be;                           // break depths and energies
++  {
++    const double mu = std::max(std::sqrt(eng.flat()), kMuMin);   // cosine-weighted launch
++    const double v = kVMode[PickMode(eng, kSiDOS)];
++    flights.push_back(Ph{E, 0.0, mu, v, true});
++  }
++  while (!flights.empty()) {
++    bz.clear(); be.clear();
++    for (Ph p : flights) {
++      for (;;) {
++        const double lam = p.v * kT0 / p.e;
++        const double s = Expo(eng, lam);
++        const double dist = (p.mu > 0) ? (d - p.z) / p.mu : p.z / (-p.mu);
++        if (s < dist) { bz.push_back(p.z + p.mu * s); be.push_back(p.e); break; }
++        if (p.mu > 0) {                                 // back face: Lambertian, mode kept
++          p.z = d;
++          p.mu = -std::max(std::sqrt(eng.flat()), kMuMin);
++          continue;
++        }
++        out.push_back(p.e);                             // back into the Si
++        if (p.first) incident = true;
++        break;
++      }
++    }
++    fresh.clear();
++    for (size_t i = 0; i < bz.size(); ++i) {            // pair break: uniform on [delta, E - delta]
++      const double u = eng.flat();
++      const double q1 = kDeltaCu + u * (be[i] - 2.0 * kDeltaCu);
++      double q[2] = {q1, be[i] - q1};
++      for (double x : q) {
++        while (x >= cut + kDeltaCu) {
++          const double om = EmitSq(eng, x - kDeltaCu);
++          x -= om;
++          if (om >= cut) {
++            double mu = 2.0 * eng.flat() - 1.0;         // isotropic emission
++            if (std::fabs(mu) < kMuMin) mu = kMuMin;
++            const double v = kVMode[PickMode(eng, kCuDOS)];
++            fresh.push_back(Ph{om, bz[i], mu, v, false});
++          }
++        }
++      }
++    }
++    flights.swap(fresh);
++  }
++}
++
++}  // namespace detail
++
++inline double CascadeEx(Model m, double E_meV, double d_um, double cut_meV,
++                        CLHEP::HepRandomEngine& eng, std::vector<double>& out_meV,
++                        bool& incident_returned) {
++  out_meV.clear();
++  incident_returned = false;
++  if (E_meV < cut_meV) return E_meV;                    // no draw, no return, deposit E
++  if (m == Model::kTracked) detail::RunTracked(E_meV, d_um, cut_meV, eng, out_meV, incident_returned);
++  else detail::RunEscape(m, E_meV, d_um, cut_meV, eng, out_meV, incident_returned);
++  double sum = 0.0;
++  for (double e : out_meV) sum += e;
++  return E_meV - sum;
++}
++
++inline double Cascade(Model m, double E_meV, double d_um, double cut_meV,
++                      CLHEP::HepRandomEngine& eng, std::vector<double>& out_meV) {
++  bool inc = false;
++  return CascadeEx(m, E_meV, d_um, cut_meV, eng, out_meV, inc);
++}
++
++}  // namespace radct2
++
++#endif
+diff -ruN -x build -x '*.orig' a/src/QuasiparticleActionInitialization.cc b/src/QuasiparticleActionInitialization.cc
+--- a/src/QuasiparticleActionInitialization.cc
++++ b/src/QuasiparticleActionInitialization.cc
+@@ -9,9 +9,14 @@
+ #include "QuasiparticlePrimaryGeneratorAction.hh"
+ #include "QuasiparticleSteppingAction.hh"
+ #include "G4CMPStackingAction.hh"
++#include "CT2Actions.hh"
+ 
+ void QuasiparticleActionInitialization::Build() const {
+   SetUserAction(new QuasiparticlePrimaryGeneratorAction);
+-  SetUserAction(new G4CMPStackingAction);
++  // CT2: QP kill only for gate K0h; per-event line and trap tally in every mode.
++  if (CT2::KillQPEnv()) SetUserAction(new CT2Stack);
++  else SetUserAction(new G4CMPStackingAction);
++  SetUserAction(new CT2Event);
++  SetUserAction(new CT2Run);
+   SetUserAction(new QuasiparticleSteppingAction);
+ } 
+diff -ruN -x build -x '*.orig' a/src/QuasiparticleDetectorConstruction.cc b/src/QuasiparticleDetectorConstruction.cc
+--- a/src/QuasiparticleDetectorConstruction.cc
++++ b/src/QuasiparticleDetectorConstruction.cc
+@@ -39,6 +39,7 @@
+ #include <cstdlib>
+ #include <cmath>
+ #include <string>
++#include "CT2Trap.hh"
+ #include "G4TransportationManager.hh"
+ #include "G4Tubs.hh"
+ #include "G4UserLimits.hh"
+@@ -270,12 +271,19 @@
+     const double radFrac  = radEnv("RAD_TRAP_FRAC", 0.0);
+     const double radAbs   = radEnv("RAD_TRAP_ABS", 1.0);
+     const double radThick = radEnv("RAD_TRAP_THICK_UM", 1.0) * um;
++    // CT2 (PREREG-CT2 s.3.2): RAD_TRAP_MODEL = unset | fixed | tracked | kaplanqp | yelton.
++    CT2::ParseConfig();
+ 
+     if (radPitch > 0.0 && radFrac > 0.0) {
+       const G4double radGHz = 1e9 * hertz;
+       const std::vector<G4double> radAnh = {0, 0, 0, 0, 0, 1.51e-14};
+       const std::vector<G4double> radEmpty = {};
+-      G4CMPSurfaceProperty* trapSurf =
++      G4CMPSurfaceProperty* trapSurf = nullptr;
++      if (CT2::Cfg().copper) {
++        // CT2: same flags with pAbs 0, same scattering model, RadCuTrapElectrode.
++        trapSurf = CT2::MakeCuSurface("SiTrapSurf");
++      } else {
++      trapSurf =
+         // NOTE: the reflection probability is CONDITIONAL on not being
+         // absorbed, so (absorb=0.5, reflect=0.5) leaves 25% transmission into
+         // the copper, which has no registered lattice and aborts the run.
+@@ -284,6 +292,7 @@
+                                  radAbs, 1.0, 0.0, 0.0, 0.0, 1.0);
+       trapSurf->AddScatteringProperties(520., 350., radAnh, radEmpty, radEmpty,
+                                         radGHz, radGHz, radGHz);
++      }
+ 
+       const double side = radPitch * std::sqrt(radFrac) * mm;
+       const double pitch = radPitch * mm;
+@@ -315,10 +324,19 @@
+           ++nPlaced;
+         }
+       }
++      if (CT2::Cfg().copper) {
++        G4cout << "RAD: " << nPlaced << " trap islands, side "
++               << side / mm << " mm, pitch " << radPitch << " mm, coverage "
++               << radFrac << ", absorption " << CT2::ModelLabel() << G4endl;
++        CT2::PrintCuSurface(trapSurf);
++      } else {
+       G4cout << "RAD: " << nPlaced << " trap islands, side "
+              << side / mm << " mm, pitch " << radPitch << " mm, coverage "
+              << radFrac << ", absorption " << radAbs << G4endl;
++      }
+     } else {
++      if (CT2::Cfg().copper)
++        CT2::Fatal("a copper RAD_TRAP_MODEL needs RAD_TRAP_PITCH_MM and RAD_TRAP_FRAC > 0");
+       G4cout << "RAD: no trap islands (stock geometry)" << G4endl;
+     }
+   }
+diff -ruN -x build -x '*.orig' a/src/QuasiparticleSteppingAction.cc b/src/QuasiparticleSteppingAction.cc
+--- a/src/QuasiparticleSteppingAction.cc
++++ b/src/QuasiparticleSteppingAction.cc
+@@ -21,6 +21,7 @@
+ #include "G4StepPoint.hh"
+ #include "G4CMPVTrackInfo.hh"
+ #include "G4CMPTrackUtils.hh"
++#include "CT2OnStep.hh"
+ 
+ //....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
+ //Default constructor
+@@ -38,6 +39,7 @@
+ 
+   //First up: do generic exporting of step information (no cuts made here)
+   ExportStepInformation(step);
++  CT2::OnStep(step);   // CT2: geometric trap-hit rule (no random numbers)
+   return;
+ }
+ 

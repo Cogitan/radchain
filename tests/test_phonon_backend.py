@@ -25,15 +25,17 @@ def test_default_backend_is_g4cmp_kernel(backend):
 
 
 def test_the_trap_grid_and_stock_families_load_as_455_configs(backend):
-    # 450 trap-grid configurations + 5 stock (no-trap) thicknesses.
-    assert len(backend.kernels) == 455
+    # 450 trap-grid configurations + 5 stock (no-trap) thicknesses; the
+    # copper-trap family is tested in test_copper_kernels.py.
+    assert len([c for c in backend.kernels if not c.trap_model]) == 455
     stock = [c for c in backend.kernels if c.trap_coverage == 0]
     assert sorted(c.thickness_mm for c in stock) == [0.1, 0.2, 0.381, 0.6, 1.0]
 
 
 def test_only_g_and_kt_tags_are_pooled(backend):
     recs = _records()
-    loaded = sum(k.n_runs for k in backend.kernels.values())
+    loaded = sum(k.n_runs for c, k in backend.kernels.items()
+                 if not c.trap_model)
     families = sum(r["tag"].startswith(("g_t", "kt_t")) for r in recs)
     assert loaded == families
     assert loaded < len(recs)          # placement / sensitivity runs ignored

@@ -22,6 +22,19 @@ interface and ships one backend:
     uniform azimuth; otherwise the phonon is lost (trapped, escaped, or
     downconverted). Nothing is fitted.
 
+    Back-side traps come in two kinds. ``trap_absorption`` (tags ``g_*``) is
+    the original absorb-or-reflect boundary with one hand-set probability,
+    simulated at 0.2, 0.5 and 1.0. ``trap_model`` with ``cu_um`` (tags
+    ``c_*``, record ``data/l3_kernel/runs_cu.jsonl.gz``) is a Cu island whose
+    absorption depends on the phonon's energy, computed inside G4CMP by one of
+    three cascade models (``tracked``, ``kaplanqp``, ``yelton``; see
+    `radchain.cu_trap`), and which sends phonons at or above the qubit film's
+    pair-breaking cut back into the substrate. Copper islands are 1 or 10 um
+    thick, at the same 150 geometries as the ``g_*`` grid. The models disagree
+    (median 1.12x in births at 1 um, 1.22x at 10 um, up to 2.1x), and no open
+    measurement picks one, so :meth:`G4CMPKernelBackend.film_fraction_range`
+    gives all three for a geometry.
+
     The energy fraction is counted, not read from the per-bin energy column:
     each quasiparticle birth is charged the film gap ``DELTA_FILM_EV`` (Al,
     180 ueV), the minimum a broken pair costs per quasiparticle. The record's
@@ -52,11 +65,13 @@ LIMITS OF THE G4CMP BACKEND, STATED UP FRONT
   lie beyond 8 mm, so they are all within 30 um of the strike; they are kept
   as an inner bin, drawn uniformly over a 30 um disc. They are 0.04-3.7% of
   births in the no-trap kernels and up to ~18% in thin trapped configurations.
-- Only the ``g_*`` (trap grid) and ``kt_*`` (stock) tag families are loaded.
-  Runs with other tags are ignored. Runs pooled under one tag must share strike
-  position and primary energy (checked). Die size, housing and film pattern are
-  NOT recorded in a run, so a run you add must use the same settings as its
-  family (see the sweep scripts), or a new tag family.
+- Only the ``g_*`` (trap grid), ``kt_*`` (stock) and ``c_*`` (copper trap)
+  tag families are loaded. Runs with other tags are ignored. Runs pooled
+  under one tag must share strike position and primary energy (checked). A
+  tag is pooled once wherever it appears, and two different records with one
+  tag are an error. Die size, housing and film pattern are NOT recorded in a
+  run, so a run you add must use the same settings as its family (see the
+  sweep scripts), or a new tag family.
 - Strikes are placed anywhere on the target die, but the stock kernels already
   include reflection at the simulated 8 mm die's edge; for strikes near the
   edge of a larger die the outer geometry is approximate.
@@ -68,6 +83,7 @@ LIMITS OF THE G4CMP BACKEND, STATED UP FRONT
 """
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import re
@@ -152,13 +168,19 @@ _MAX_DIE_HALF_DIAGONAL_MM = 4.0 * math.sqrt(2.0)
 _GRID_TAG = re.compile(
     r"^g_t(?P<t>[\d.]+)_p(?P<p>[\d.]+)_c(?P<c>[\d.]+)_a(?P<a>[\d.]+)_\d+$")
 _NOTRAP_TAG = re.compile(r"^kt_t(?P<t>[\d.]+)_\d+$")
+_CU_TAG = re.compile(
+    r"^c_(?P<m>tracked|kaplanqp|yelton)_d(?P<d>[\d.]+)_t(?P<t>[\d.]+)"
+    r"_p(?P<p>[\d.]+)_c(?P<c>[\d.]+)_\d+$")
+
+#: The copper cascade models with recorded kernels (see `radchain.cu_trap`).
+COPPER_MODELS = ("tracked", "kaplanqp", "yelton")
 
 
 @dataclass(frozen=True)
 class KernelConfig:
     """One simulated configuration: substrate thickness and back-side traps.
 
-    Two families were simulated, and they differ in more than the traps:
+    Three families were simulated, and they differ in more than the traps:
 
     - ``trap_coverage > 0`` (tags ``g_*``): plain Al film on a 4 mm die, no
       copper housing, back-side trap islands at the given pitch, coverage and
@@ -167,11 +189,16 @@ class KernelConfig:
     - ``trap_coverage == 0`` (tags ``kt_*``): the stock G4CMP quasiparticle
       example, an 8 mm die with its resonator pattern and copper housing, no
       back-side traps. ``trap_pitch_mm`` and ``trap_absorption`` are 0.
+    - ``trap_model`` set (tags ``c_*``): the ``g_*`` die and film, with Cu
+      islands ``cu_um`` thick whose absorption comes from the copper model.
+      ``trap_absorption`` is 0 (not a free setting).
     """
     thickness_mm: float
     trap_pitch_mm: float
     trap_coverage: float
     trap_absorption: float
+    trap_model: str = ""
+    cu_um: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -196,21 +223,59 @@ def _config_of(tag: str) -> KernelConfig | None:
     m = _NOTRAP_TAG.match(tag)
     if m:
         return KernelConfig(float(m["t"]), 0.0, 0.0, 0.0)
+    m = _CU_TAG.match(tag)
+    if m:
+        return KernelConfig(float(m["t"]), float(m["p"]), float(m["c"]), 0.0,
+                            m["m"], float(m["d"]))
     return None
 
 
-def load_kernels(path=None) -> dict[KernelConfig, Kernel]:
-    """Pool the recorded G4CMP runs by configuration."""
-    path = _data.RUNS if path is None else path
-    acc: dict[KernelConfig, list[dict]] = defaultdict(list)
-    with open(path) as fh:
+def _records(path):
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt") as fh:
         for line in fh:
-            if not line.strip():
+            if line.strip():
+                yield json.loads(line)
+
+
+def load_kernels(path=None, cu_path=None) -> dict[KernelConfig, Kernel]:
+    """Pool the recorded G4CMP runs by configuration.
+
+    With no arguments, reads the shipped record and the shipped copper-trap
+    record. Pass ``path`` (and optionally ``cu_path``) to read others instead;
+    a ``.gz`` file is read as gzipped JSONL.
+    """
+    if path is None:
+        paths = [_data.RUNS]
+        if cu_path is None:
+            if not _data.RUNS_CU.exists():
+                raise FileNotFoundError(
+                    f"the copper-trap record {_data.RUNS_CU} is missing; it "
+                    "ships with the package, so the install is incomplete")
+            paths.append(_data.RUNS_CU)
+    else:
+        paths = [path]
+    if cu_path is not None:
+        paths.append(cu_path)
+    # One record per tag across every file: a tag is one job, and pooling it
+    # twice would tighten the error bars on a measurement made once.
+    by_tag: dict[str, dict] = {}
+    for p in paths:
+        for r in _records(p):
+            t = r["tag"]
+            if t in by_tag:
+                if by_tag[t] != r:
+                    raise ValueError(
+                        f"tag {t} appears twice with different content "
+                        f"(second copy in {p}); one tag is one job, so keep "
+                        "one record")
                 continue
-            r = json.loads(line)
-            cfg = _config_of(r["tag"])
-            if cfg is not None:
-                acc[cfg].append(r)
+            by_tag[t] = r
+    acc: dict[KernelConfig, list[dict]] = defaultdict(list)
+    for t, r in by_tag.items():
+        cfg = _config_of(t)
+        if cfg is not None:
+            acc[cfg].append(r)
     out = {}
     for cfg, runs in acc.items():
         r0 = runs[0]
@@ -247,18 +312,31 @@ class G4CMPKernelBackend:
 
     name = "g4cmp-kernel"
 
-    def __init__(self, path=None):
-        self.kernels = load_kernels(path)
+    def __init__(self, path=None, cu_path=None):
+        # A custom ``path`` loads that record only; pass ``cu_path`` too (for
+        # example ``radchain._data.RUNS_CU``) to add copper kernels to it.
+        self.kernels = load_kernels(path, cu_path)
 
     def configs(self) -> list[KernelConfig]:
         return sorted(self.kernels, key=lambda c: (c.thickness_mm, c.trap_coverage,
                                                    c.trap_pitch_mm,
-                                                   c.trap_absorption))
+                                                   c.trap_absorption,
+                                                   c.trap_model, c.cu_um))
 
     def kernel(self, *, thickness_mm: float, trap_pitch_mm: float = 0.0,
                trap_coverage: float = 0.0, trap_absorption: float = 0.0,
                nearest: bool = False,
-               film_nm: float | None = None) -> Kernel:
+               film_nm: float | None = None,
+               trap_model: str | None = None,
+               cu_um: float | None = None) -> Kernel:
+        """The recorded kernel for one configuration.
+
+        For a Cu trap pass ``trap_model`` (one of :data:`COPPER_MODELS`) and
+        ``cu_um`` (1 or 10) instead of ``trap_absorption``. ``nearest=True``
+        stays within the requested kind of trap: it never swaps a copper model
+        or thickness, never returns a copper kernel for a request without
+        one, and never returns a fixed-absorption kernel for a copper request.
+        """
         if film_nm is not None and not math.isclose(film_nm, KERNEL_FILM_NM):
             raise ValueError(
                 f"no G4CMP record at an Al film of {film_nm:g} nm: every "
@@ -267,15 +345,54 @@ class G4CMPKernelBackend:
                 "the kernel shape at another thickness is not known without "
                 "new G4CMP runs. Its effect on the shift per keV is "
                 "qp_shift.k_for_device(film_nm=..., ref_film_nm=...).")
-        want = KernelConfig(float(thickness_mm), float(trap_pitch_mm),
-                            float(trap_coverage), float(trap_absorption))
-        if want.trap_coverage == 0.0:
-            want = KernelConfig(want.thickness_mm, 0.0, 0.0, 0.0)
+        # KernelConfig spells "no copper" as trap_model "" and cu_um 0.
+        if trap_model == "":
+            trap_model = None
+        if cu_um is not None and cu_um == 0 and trap_model is None:
+            cu_um = None
+        if trap_model is not None or cu_um is not None:
+            if trap_model not in COPPER_MODELS:
+                raise ValueError(
+                    f"trap_model {trap_model!r}: the recorded copper models "
+                    f"are {', '.join(COPPER_MODELS)}"
+                    + ("" if trap_model is not None else
+                       " (cu_um was given without trap_model)"))
+            if cu_um is None:
+                raise ValueError("trap_model needs cu_um, the Cu island "
+                                 "thickness in um (recorded: 1 and 10)")
+            if trap_absorption != 0.0:
+                raise ValueError(
+                    "trap_absorption cannot be set with trap_model: a copper "
+                    "island's absorption comes from its model, thickness and "
+                    "the phonon's energy. Drop trap_absorption, or drop "
+                    "trap_model for the fixed-probability trap.")
+            if trap_coverage == 0.0:
+                raise ValueError("trap_model needs back-side islands "
+                                 "(trap_pitch_mm and trap_coverage > 0)")
+            want = KernelConfig(float(thickness_mm), float(trap_pitch_mm),
+                                float(trap_coverage), 0.0, trap_model,
+                                float(cu_um))
+        else:
+            want = KernelConfig(float(thickness_mm), float(trap_pitch_mm),
+                                float(trap_coverage), float(trap_absorption))
+            if want.trap_coverage == 0.0:
+                want = KernelConfig(want.thickness_mm, 0.0, 0.0, 0.0)
         for cfg, k in self.kernels.items():
-            if all(math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
-                   for a, b in zip(_tuple(cfg), _tuple(want))):
+            if _same(cfg, want):
                 return k
-        ranked = sorted(self.kernels, key=lambda c: _distance(c, want))
+        pool = [c for c in self.kernels if c.trap_model == want.trap_model
+                and math.isclose(c.cu_um, want.cu_um)]
+        if not pool:
+            loaded = sorted({c.cu_um for c in self.kernels
+                             if c.trap_model == want.trap_model})
+            raise KeyError(
+                f"no G4CMP record for {want}, and none with trap_model "
+                f"{want.trap_model!r} at cu_um {want.cu_um:g}. "
+                + (f"Loaded Cu thicknesses for this model: {loaded} um."
+                   if loaded else "No copper kernels are loaded."))
+        # Ties in distance are common (0.375 sits halfway between coverages),
+        # so break them on the configuration, not on file order.
+        ranked = sorted(pool, key=lambda c: (_distance(c, want), _tuple(c)))
         if nearest:
             return self.kernels[ranked[0]]
         raise KeyError(
@@ -284,15 +401,48 @@ class G4CMPKernelBackend:
             + ". Pass nearest=True to use the closest, or simulate this "
               "configuration (see g4cmp/README.md).")
 
+    def film_fraction_range(self, *, thickness_mm: float, trap_pitch_mm: float,
+                            trap_coverage: float, cu_um: float,
+                            nearest: bool = False) -> dict:
+        """Film fraction under each copper model for one geometry.
+
+        The film fraction is the share of the strike's phonon energy that ends
+        in pair breaks in the qubit film (`Kernel.film_fraction`). Returns
+        ``{"values": {model: fraction}, "min": ..., "max": ..., "ratio":
+        max / min, "geometry": (thickness_mm, trap_pitch_mm, trap_coverage),
+        "n_primaries": {model: n}}``. With ``nearest=True`` the geometry is
+        chosen once and all three models are read there, so the ratio mixes no
+        geometries (each value still carries its sampling error). Each value
+        pools a few runs (40 primaries on most
+        geometries); compare ``n_primaries`` before reading small
+        differences. Quote the range: no open measurement picks a model.
+        """
+        g = self.kernel(thickness_mm=thickness_mm, trap_pitch_mm=trap_pitch_mm,
+                        trap_coverage=trap_coverage, trap_model=COPPER_MODELS[0],
+                        cu_um=cu_um, nearest=nearest).config
+        ks = {m: self.kernel(thickness_mm=g.thickness_mm,
+                             trap_pitch_mm=g.trap_pitch_mm,
+                             trap_coverage=g.trap_coverage, trap_model=m,
+                             cu_um=g.cu_um)
+              for m in COPPER_MODELS}
+        vals = {m: k.film_fraction for m, k in ks.items()}
+        lo, hi = min(vals.values()), max(vals.values())
+        return {"values": vals, "min": lo, "max": hi,
+                "ratio": hi / lo if lo > 0 else math.inf,
+                "geometry": (g.thickness_mm, g.trap_pitch_mm, g.trap_coverage),
+                "n_primaries": {m: k.n_primaries for m, k in ks.items()}}
+
     def film_hits(self, *, n_phonons: int = 200_000, seed: int = 0,
                   thickness_mm: float, trap_pitch_mm: float = 0.0,
                   trap_coverage: float = 0.0, trap_absorption: float = 0.0,
                   nearest: bool = False,
-                  film_nm: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+                  film_nm: float | None = None,
+                  trap_model: str | None = None,
+                  cu_um: float | None = None) -> tuple[np.ndarray, np.ndarray]:
         k = self.kernel(thickness_mm=thickness_mm, trap_pitch_mm=trap_pitch_mm,
                         trap_coverage=trap_coverage,
                         trap_absorption=trap_absorption, nearest=nearest,
-                        film_nm=film_nm)
+                        film_nm=film_nm, trap_model=trap_model, cu_um=cu_um)
         return sample_hits(k, n_phonons, seed)
 
 
@@ -319,7 +469,14 @@ def sample_hits(kernel: Kernel, n_phonons: int,
 
 
 def _tuple(c: KernelConfig) -> tuple:
-    return (c.thickness_mm, c.trap_pitch_mm, c.trap_coverage, c.trap_absorption)
+    return (c.thickness_mm, c.trap_pitch_mm, c.trap_coverage, c.trap_absorption,
+            c.cu_um)
+
+
+def _same(c: KernelConfig, w: KernelConfig) -> bool:
+    return c.trap_model == w.trap_model and all(
+        math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
+        for a, b in zip(_tuple(c), _tuple(w)))
 
 
 def _distance(c: KernelConfig, w: KernelConfig) -> float:

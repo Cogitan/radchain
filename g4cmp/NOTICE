@@ -17,6 +17,21 @@ RAD_NO_HOUSING), and back-side trap islands added.
 
 All existing copyright and license notices in the patched files are preserved.
 
+cutrap.patch
+
+Applied on top of l3trap.patch. It modifies three files from the same example
+(src/QuasiparticleActionInitialization.cc, src/QuasiparticleDetectorConstruction.cc,
+src/QuasiparticleSteppingAction.cc) and adds four headers (include/CT2Actions.hh,
+include/CT2OnStep.hh, include/CT2Trap.hh, include/rad_cucascade.hh). It is
+distributed under GPL-3.0, like l3trap.patch.
+
+Modified 2026-12-14: the back-side trap islands get an energy-dependent Cu
+cascade under RAD_TRAP_MODEL (with RAD_TRAP_THICK_UM) as an alternative to the
+fixed absorption probability, which stays the default, and each run writes a
+per-call tally.
+
+All existing copyright and license notices in the patched files are preserved.
+
 base.mac
 
 G4CMP's examples/quasiparticle/G4Macros/quasiparticle_resonator_targeted.mac from the
