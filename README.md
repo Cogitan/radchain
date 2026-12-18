@@ -200,6 +200,15 @@ it is not part of this repository.
   `trap_absorption` value.
   The cause of the 1 um gap was not isolated, and other geometries were not
   tested.
+- **G4CMP's superconducting rate tables stop at 60 film gaps** (10.56 meV in
+  the 176 ueV Al film), and above that G4CMP uses the 60-gap rate. The Cu-trap
+  runs inject 36.9 meV phonons. Rerunning the six matched-constant geometries
+  with the tables extended to 250 gaps (4,608 runs, same seeds) gave 2 to 6%
+  fewer births with the Cu trap. It moved every R above by less than 1.4
+  standard errors and left all six verdicts unchanged. So absolute birth counts
+  in the shipped kernels carry about a 2 to 6% uncertainty from the tables,
+  measured at those six geometries only. The extended-table library is not
+  part of this release.
 - **The trap grid was simulated on a 4 mm die** with a plain film and no
   housing, so those kernels stop near 2 mm from the strike. The no-trap kernels
   use G4CMP's example geometry (8 mm die with its housing). All five were run
