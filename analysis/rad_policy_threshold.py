@@ -20,8 +20,8 @@ Independent and misattribution terms as in rad_erasure_policy, with
 lam_loss counting ALL losses (so it does not move with T) and lam_flag(T).
 Protection is lam_loss over the failure rate, as there.
 
-`--legacy` reproduces rad_erasure_policy exactly (losses zeroed below T) at
-T = 180 keV, as a check of this code.
+`--legacy` zeroes losses below T, at T = 180 keV, which reproduces what
+rad_erasure_policy does with a result file that leaves out the energy loss.
 
     python analysis/rad_policy_threshold.py [--legacy]
 """
@@ -51,7 +51,7 @@ def per_event(E, Pfn, T, legacy=False, floor=None):
     if floor is not None:
         # stated assumption: deposits below `floor` keV never destroy the
         # inner logical (bursts too small to detect at Willow's 180 keV are
-        # treated as harmless); the loss curve there is unresolved from zero
+        # treated as harmless). Not safe once the energy loss is included.
         P = np.where(E >= floor, P, 0.0)
     nF = F.sum(axis=1)
     q = 1.0 - P
@@ -109,11 +109,10 @@ def main():
     a = a.parse_args()
     curves = {}
     for t in TAGS:
-        P, _ = ap.perase_curve(t)
-        curves[t] = (lambda E, P=P: np.minimum(1.0, 2.0 * P(E)))
+        curves.update({label: fn for label, (fn, _, _) in ap.loss_curves(t).items()})
     out = {}
     thr = (180.0,) if a.legacy else THRESHOLDS
-    for t in TAGS:
+    for t in curves:
         print(f"\n{t}")
         print(f"  {'T keV':>6s} {'layout':6s} {'lam_flag/h':>10s} {'FLAG-ALL':>9s} "
               f"{'RANDOM':>8s} {'RANKED':>8s} {'ORACLE':>9s}")

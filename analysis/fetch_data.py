@@ -9,10 +9,13 @@ Unpacks the record's bench/rad_data/ into analysis/rad_data/ and its
 bench/results/rad_pfail_*.json into analysis/results/, where the scripts look.
 The paper's P_fail results were made with Cogitan's own transport model, which
 is not in this repository, so runs on the shipped backend will not match them.
+They also leave out the energy loss after a hit (README, Known limits), so a
+result of your own that includes it is never overwritten.
 """
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -52,14 +55,28 @@ def download(dest: str) -> None:
     os.replace(tmp, dest)
 
 
+def has_energy_loss(path: str) -> bool:
+    """True for an existing result file made with the energy loss on, or taken
+    from version 3 of the paper's data."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path) as fh:
+            r = json.load(fh)
+        return "energy_loss" in r or any("f_burst_raw" in e for e in r.get("events", []))
+    except ValueError:              # half-written or damaged: nothing to keep
+        return False
+
+
 def unpack(zip_path: str, dest: str) -> tuple:
-    n_data = n_res = 0
+    n_data = n_res = kept = 0
     with zipfile.ZipFile(zip_path) as z:
         for info in z.infolist():
             name = info.filename
             if not name.startswith(TOP) or info.is_dir():
                 continue
             rel = name[len(TOP):]
+            is_result = rel.startswith("bench/results/")
             if rel.startswith("bench/rad_data/"):
                 target = os.path.join(dest, "rad_data", *rel[len("bench/rad_data/"):].split("/"))
                 n_data += 1
@@ -71,10 +88,14 @@ def unpack(zip_path: str, dest: str) -> tuple:
                 continue
             if os.path.commonpath([os.path.abspath(target), os.path.abspath(dest)]) != os.path.abspath(dest):
                 raise SystemExit(f"refusing to write outside {dest}: {name}")
+            if is_result and has_energy_loss(target):
+                print(f"keeping your {target}: it is newer than the record's, which leaves out the energy loss")
+                kept += 1
+                continue
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with z.open(info) as src, open(target, "wb") as out:
                 shutil.copyfileobj(src, out)
-    return n_data, n_res
+    return n_data, n_res - kept
 
 
 def main() -> None:
@@ -95,8 +116,8 @@ def main() -> None:
     n_data, n_res = unpack(path, a.dest)
     print(f"unpacked {n_data} deposit files into {os.path.join(a.dest, 'rad_data')} and "
           f"{n_res} P_fail results into {os.path.join(a.dest, 'results')}")
-    print("note: these P_fail results leave out the energy-loss burst after a hit "
-          "(README, Known limits); version 3 of the paper replaces them")
+    print("note: these P_fail results leave out the energy loss after a hit, so they are too "
+          "low (README, Known limits); version 3 of the paper replaces them")
     if not a.zip and not a.keep_zip:
         os.remove(path)
 

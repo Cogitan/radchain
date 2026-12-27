@@ -1,13 +1,13 @@
 """Erasure policy for a cross-chip [[4,1,2]] block: flag-all vs oracle vs soft.
 
 Data: code-block Geant4 events (analysis/rad_data/block, rad_code_block.load) and
-physics loss curves (rad_apply_perase.perase_curve; P_loss = min(1, 2 P_flip)).
+physics loss curves (rad_apply_perase.loss_curves).
 
 Per event (5 chips, deposits E_i): flagged F_i = [E_i >= 180 keV]; lost with
-probability P_i = P_loss(E_i) (only flagged chips can be lost in this model:
-P_loss below 180 keV is set to zero). That assumption is not safe: with the
-energy-loss burst included, which rad_pfail_physics.py leaves out, version 3 of
-the preprint finds losses below 180 keV on its own transport model.
+probability P_i = P_loss(E_i). With the energy loss included, chips are also lost
+to hits below 180 keV that nobody flags, and every policy but the oracle then
+fails (rad_policy_threshold.per_event). Result files that leave out the energy
+loss keep the old assumption that only flagged chips are lost; it is not safe.
   FLAG-ALL     fail if sum F_i >= 2
   ORACLE       fail with P(>= 2 lost)
   SOFT-RANKED  fail with P(>= 2 lost) + sum_j P(only j lost) [j != argmax P]
@@ -24,6 +24,7 @@ import numpy as np
 
 import rad_apply_perase as ap
 import rad_code_block as cb
+import rad_policy_threshold as pt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 E_FLAG = 180.0
@@ -57,7 +58,14 @@ def per_event(E, Pfn):
             "lost_per_chip": P.sum(axis=1), "flag_per_chip": F.sum(axis=1)}
 
 
-def layout_rates(L, Pfn):
+def per_event_all(E, Pfn):
+    """`per_event` with losses on unflagged chips counted."""
+    r = pt.per_event(E, Pfn, E_FLAG)
+    return {"flag2": r["FLAG-ALL"], "oracle": r["ORACLE"], "ranked": r["SOFT-RANKED"],
+            "random": r["SOFT-RANDOM"], "lost_per_chip": r["lost"], "flag_per_chip": r["flag"]}
+
+
+def layout_rates(L, Pfn, unflagged_losses=False):
     tot = {k: 0.0 for k in ("flag2", "oracle", "ranked", "random",
                             "lost_per_chip", "flag_per_chip")}
     for src, flux in (("muon", cb.MUON_FLUX), ("gamma-lines", cb.GFLUX)):
@@ -65,7 +73,7 @@ def layout_rates(L, Pfn):
         if n == 0 or len(ev) == 0:
             continue
         w = flux * area / n * 3600.0          # per hour
-        r = per_event(ev, Pfn)
+        r = (per_event_all if unflagged_losses else per_event)(ev, Pfn)
         for k in tot:
             tot[k] += r[k].sum() * w
     lam_loss = tot["lost_per_chip"] / 5
@@ -85,18 +93,17 @@ def main():
     out = {}
     for tag in ("d7_conv0.25_echo", "d7_conv0.5_echo", "d7_conv1.0_echo",
                 "d7_conv0.5_noecho"):
-        P, _ = ap.perase_curve(tag)
-        Pfn = lambda E, P=P: np.minimum(1.0, 2.0 * P(E))
-        print(f"\n{tag}")
-        for L in ("X1", "XQ50", "XQ100"):
-            lam_loss, lam_flag, fail = layout_rates(L, Pfn)
-            line = f"  {L:6s} lam_loss {lam_loss:.3f}/h lam_flag {lam_flag:.1f}/h |"
-            for k, v in fail.items():
-                line += f" {k} {lam_loss / v if v else float('inf'):9.3g}x"
-            print(line + ("   [XQ100: muons only]" if L == "XQ100" else ""))
-            out.setdefault(tag, {})[L] = {"lam_loss_h": lam_loss,
-                                          "lam_flag_h": lam_flag,
-                                          "fail_per_h": fail}
+        for label, (Pfn, _, complete) in ap.loss_curves(tag).items():
+            print(f"\n{label}")
+            for L in ("X1", "XQ50", "XQ100"):
+                lam_loss, lam_flag, fail = layout_rates(L, Pfn, unflagged_losses=complete)
+                line = f"  {L:6s} lam_loss {lam_loss:.3f}/h lam_flag {lam_flag:.1f}/h |"
+                for k, v in fail.items():
+                    line += f" {k} {lam_loss / v if v else float('inf'):9.3g}x"
+                print(line + ("   [XQ100: muons only]" if L == "XQ100" else ""))
+                out.setdefault(label, {})[L] = {"lam_loss_h": lam_loss,
+                                                "lam_flag_h": lam_flag,
+                                                "fail_per_h": fail}
     os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
     json.dump(out, open(os.path.join(HERE, "results", "rad_erasure_policy.json"),
                         "w"), indent=1)

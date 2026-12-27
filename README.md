@@ -15,7 +15,8 @@ correlated errors on a superconducting quantum processor:
  quasiparticles ──► qubit shift     analytic           per-qubit frequency shift,
             │       and recovery    (published eqs.)   recovery over time
             ▼
- burst errors ──► decoder           Stim + PyMatching  logical failure per event,
+ burst errors ──► decoder           Stim + PyMatching  logical failure per event
+                                                       (shift and energy loss),
                                                        erasure / code-block analysis
 ```
 
@@ -37,6 +38,7 @@ was fitted to.
 | Per-qubit absorbed energy on any layout | `qubit_footprint.py` | none |
 | Event detection (App. B of arXiv:2506.18228) and the self-consistent response constant | `detection.py` | none |
 | Quasiparticle (QP) frequency shift per device (Eq. (G1) of arXiv:2506.18228; Catelani et al., PRB 84, 064517 (2011)) | `qp_shift.py` | none |
+| Energy-loss (T1) burst after a hit, fitted to arXiv:2506.18228 (App. D), at three strengths | `energy_loss.py` | none |
 | Recovery: recombination (no traps) and trapping regimes | `recovery_google2025.py`, `qp_recovery.py` | none |
 | Burst rate cross-checks, second-device test (Li et al., Nat. Commun. 16, 4677 (2025), arXiv:2402.04245) | `rate_crosscheck.py`, `device2_li2025.py` | none |
 | Logical failure per event: surface-code memory under the burst, decoded | `analysis/rad_pfail_physics.py` | `stim`, `pymatching` |
@@ -59,9 +61,10 @@ python -m radchain.qubit_footprint          # Willow-class footprint on G4CMP ke
 python analysis/rad_pfail_physics.py --d 5 --events 50 --shots 500 --workers 4   # a few minutes
 ```
 
-The P_fail script prints unclipped bin means with standard errors and the share of
-shots that the base error alone fails over the window; at d = 5 and 500 shots that
-share is large, so small P_fail values are not resolved.
+The last script prints the chance that a hit destroys the logical qubit, per
+deposit range, with standard errors: from the frequency shift alone, and with the
+energy loss at three strengths. Quote all three. At d = 5 the base error over the
+window is large, so with 500 shots small values are not resolved.
 
 In the footprint table, the last column names the fixed band(s) a row fails
 ("size", "large", "both"), or PASS. The bands are set in `qubit_footprint.py`; the
@@ -160,24 +163,32 @@ it is not part of this repository.
 
 ## Known limits, stated before you find them
 
-- **Logical failure per hit is too low, because the energy-loss burst is not
-  modelled.** After a hit, Willow's qubits also lose energy at a raised rate for
-  tens of microseconds (arXiv:2506.18228), the main cause of detections
-  there in a circuit with an echo. `rad_pfail_physics.py` includes the frequency
-  shift only. In a test with an added energy-loss model on this package's own
-  backend (0.381 mm kernel, distance 7, echo, 11 hits of 1 to 2 MeV), the chance
-  of losing the logical qubit rose from 0.02 to between 0.21 and 0.38. The
-  range is the assumed strength and duration of the energy loss, fitted on this
-  backend to the paper's median of 9 decayed qubits. No measurement checks the
-  loss per hit. The erasure, code-block and policy scripts inherit the gap.
-  `rad_erasure_policy.py` also assumes that hits below 180 keV are harmless,
-  which fails once the energy loss is included. Deposits, phonon kernels,
-  burst footprint, detection and frequency shift are not affected.
-- **The formula that removes the code's own logical errors reads low.**
-  `rad_pfail_physics.py` and `rad_apply_perase.py` divide by 1 - f_base, and
-  should divide by 1 - 2 f_base. In our runs that reads about 18% low at
-  distance 5 and 1 to 3% low at distance 7. The erasure, code-block and policy
-  scripts inherit this too.
+- **Logical failure per hit rests on the energy loss, and no measurement checks
+  it.** After a hit, Willow's qubits also lose energy at a raised rate for tens of
+  microseconds (arXiv:2506.18228), and in a circuit with an echo that causes most
+  of the failures here. Before 1.3.0 it was left out, and the failure per hit was
+  far too low. `energy_loss.py` fits its strength to the one measured number, a
+  median of 9 decayed qubits. The duration is uncertain: the paper describes the
+  burst as of order 10 us and also fits 35 +/- 15 us, from its larger bursts only.
+  Hence three cases: `short` (10 us), `long` (35 us) and `weak`, which is `short`
+  at 0.61 of the strength, a factor from Cogitan's own transport model. None is a
+  best estimate, and `long` is not an upper bound. On the 0.381 mm kernel at
+  distance 7 with an echo, 11 hits of 1 to 2 MeV destroy the logical qubit 22%
+  (`weak`), 27% (`short`) and 38% (`long`) of the time, against about 2% with the
+  shift alone.
+- **What the energy-loss model assumes.** The decay rate follows the same map as
+  the frequency shift. Upward errors, about half as many and over within about
+  5 us, are left out. Measure qubits are exposed for the whole round, which is an
+  upper estimate: with half of it (`--measure-exposure 0.5`), losses came out
+  about 15 to 20% lower at 180 to 400 keV and unchanged within noise at 1 to 2 MeV.
+- **Bursts here are narrower than Willow's (below), which lowers the failure per
+  hit further.** In an unpublished test with wider bursts (a 0.8 mm kernel, a
+  stand-in that no published fact supports) it was about 2 times higher averaged
+  over all hits above 180 keV, and 1.3 to 1.5 times at 1 to 2 MeV.
+- **The step from frequency shift to error rate is on the strong side.** At the
+  default `--conv 0.5` a uniform shift adds about 4% detections at 1 MHz and 10%
+  at 2 MHz in the surface code here. The paper measured 2% and 5%, in a repetition
+  code. `--conv 0.25` is closer.
 - **In these models no Cu island absorbs more than 0.736 of a phonon on
   average**, the Si-to-Cu acoustic-mismatch transmission (Yelton et al. 2024,
   Table I), so the absorption-1.0 kernels overstate a Cu trap modelled this way.
@@ -294,10 +305,10 @@ it is not part of this repository.
   against Pinckney et al.'s 100 kHz upper bound, is a separate comparison that
   the re-analysis did not repeat. The cause of the gap is unresolved, and nothing
   here shows the shipped backend transfers either.
-- **Muons enter by deposited energy and frequency shift only.** Relaxation
-  (T1, quasiparticle tunnelling into the junction) and junction orientation are
-  not modelled. The second-device check (`device2_li2025.py`) uses only the
-  energy a muon leaves in the die. Li et al. measured a muon-coincident
+- **The second-device check (`device2_li2025.py`) uses only the energy a muon
+  leaves in the die.** Quasiparticle tunnelling and junction orientation are not
+  modelled, and the energy-loss burst is fitted to Willow only. Li et al. measured
+  a muon-coincident
   parity-burst rate of 0.40 per minute per cm^2 and, with separate detectors, a
   muon flux of 0.506; our ratio of the two is 79 +/- 4%. They do not state that
   share, and they note the burst rate may be underestimated because a muon
@@ -338,8 +349,20 @@ deposits) and `RADCHAIN_PY` (a Python with `geant4_pybind`).
 `analysis/fetch_data.py` puts in place. The paper's were made with Cogitan's own
 transport model, which is not in this repository, so they will not match runs
 on the shipped backend. **They come from version 1.0 of the data record and leave
-out the energy-loss burst (Known limits). Version 3 of the paper replaces them;
-its curves are in the newer version of the data record.**
+out the energy loss (Known limits); version 3 of the paper replaces them.**
+The scripts still read them, with a warning and with the old base-error formula
+(Status, below), and `fetch_data.py` never replaces a result of yours that includes
+the energy loss. The scripts also read the version 3 curves
+(`v3/curves/<strength>/results/` in the newer version of the data record): copy one
+strength at a time into `analysis/results/`.
+
+A result file made with the energy loss holds `p_loss` for every event at
+`off` (shift only), `weak`, `short` and `long`, and the scripts above run all
+three strengths. A run stops rather than replace a result made with other settings,
+another seed or more events; give it its own `--tag`, or pass `--overwrite`.
+`rad_pfail_merge.py` refuses parts made with the same seed. `--energy-loss off`
+writes the 1.2.0 format, under a name ending in `_shiftonly` unless you give a
+`--tag`.
 
 ## Papers and data
 
@@ -352,6 +375,21 @@ its curves are in the newer version of the data record.**
 
 ## Status
 
+1.3.0: the energy-loss burst after a hit is part of the failure per event, on by
+default, at three strengths to be quoted together (`energy_loss.py`, Known limits).
+**Failure per hit from earlier versions is far too low.** `rad_pfail_physics.py` runs both a Z and an
+X memory and reports P(Z flip) + P(X flip); its result files hold `p_loss` instead
+of `p_fail`, so an older reader stops instead of using the wrong number.
+`--energy-loss off` gives the 1.2.0 numbers exactly, in a file named `..._shiftonly`.
+The base error is now removed by parity, dividing by 1 - 2 f0 instead of 1 - f0. The
+old form, kept in the `off` mode and for reading older files, reads about 18% low at d = 5 and 1 to 3% low at
+d = 7. With `--k` or `--fit-k-reference` the strength is refitted at that K, or set
+it with `--g`. The erasure, code-block and
+policy scripts run all three strengths, and `rad_erasure_policy.py` now counts
+chips lost to hits below 180 keV, which it used to assume harmless. Fixed:
+`rad_code_block.py` and `rad_erasure_policy.py` stopped on the paper's own data,
+which has no gamma run for one layout. No change to the kernels, the footprint,
+detection or K.
 1.2.0: back-side Cu traps whose absorption depends on Cu thickness and phonon
 energy. `cu_trap` computes it in three cascade models. The new `c_*` record holds
 9,216 G4CMP runs with those models built into the trap boundary (`g4cmp/cutrap.patch`),

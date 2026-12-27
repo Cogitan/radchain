@@ -33,8 +33,7 @@ def readings(distance=False):
     for tag in (DISTANCE_TAGS if distance else
                 ("d7_conv0.25_echo", "d7_conv0.5_echo", "d7_conv1.0_echo",
                  "d7_conv0.5_noecho")):
-        P, _ = ap.perase_curve(tag)
-        r[tag] = (lambda E, P=P: np.minimum(1.0, 2.0 * P(E)))
+        r.update({label: fn for label, (fn, _, _) in ap.loss_curves(tag).items()})
     return r
 
 

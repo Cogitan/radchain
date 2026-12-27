@@ -1,11 +1,24 @@
 """Apply the physics erasure curve P_erase(E) to the correlated-erasure studies.
 
-P_erase(E) comes from analysis/rad_pfail_physics.py (results/rad_pfail_<tag>.json):
-binned, UNCLIPPED mean of (f_burst - f_base)/(1 - f_base) over strike positions;
-negative or unresolved bins -> 0; made monotone; log-log interpolation; above
-the last bin, extrapolated on the last two bins' slope, capped at 1.
+P_loss(E) comes from analysis/rad_pfail_physics.py (results/rad_pfail_<tag>.json):
+binned, UNCLIPPED mean over strike positions; negative or unresolved bins -> 0;
+made monotone; log-log interpolation; above the last bin, extrapolated on the
+last two bins' slope, capped at 1.
 
-LOSS = 2 x FLIP (added 2026-10-16). The Stim runs measure the probability the
+A file made since 1.3.0 gives P_loss at three energy-loss strengths, and every
+script here runs all three: quote low to high as a range. A file made before
+that, or with --energy-loss off (the first version of the paper's data among
+them), holds P_flip from the frequency shift alone. It is still read, with a
+warning, because it leaves out the main cause of failure and is too low. It is
+also read with the old base-error formula, (f - f0)/(1 - f0), so that it gives
+what it gave before 1.3.0.
+
+Version 3 of the paper's data uses the same file format, one strength per
+folder, with the energy loss in f_burst and f_burst already scaled so that the
+old formula returns the corrected value. Those files are told apart by their
+f_burst_raw field.
+
+LOSS = 2 x FLIP, for those older files (added 2026-10-16). The Stim runs measure the probability the
 Z-memory logical FLIPS. A fully scrambled logical flips only half the time, and
 a Z-basis memory sees X-type logical errors but not Z-type, which a depolarizing
 burst causes at a similar rate. So the probability the chip's logical state is
@@ -42,7 +55,7 @@ TAU = 1e-3
 LAYOUTS = ("A1", "A3", "B3", "V1", "S1")
 
 
-def perase_curve(tag: str):
+def _load(tag: str) -> dict:
     path = os.path.join(HERE, "results", f"rad_pfail_{tag}.json")
     if not os.path.exists(path):
         raise SystemExit(
@@ -50,21 +63,90 @@ def perase_curve(tag: str):
             "  python analysis/rad_pfail_physics.py  (the README, 'Data not in git', gives the arguments)\n"
             "or fetch the paper's with  python analysis/fetch_data.py  (doi:10.5281/zenodo.24412856;\n"
             "they were made with a transport model not in this repository).")
-    r = json.load(open(path))
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def is_paper_v3(r: dict) -> bool:
+    """True for a result file from version 3 of the paper's data."""
+    return "energy_loss" not in r and any("f_burst_raw" in e for e in r["events"])
+
+
+def _flip_curve(r: dict):
+    """P_flip(E) from a file in the format used before 1.3.0."""
     ev = r["events"]
     E = np.array([e["e_keV"] for e in ev])
     fb = np.array([e["f_burst"] if e["f_burst"] is not None else 0.0 for e in ev])
     f0 = np.array([e["f_base"] if e["f_base"] is not None else 0.0 for e in ev])
-    d = np.where(f0 < 1, (fb - f0) / np.clip(1 - f0, 1e-9, None), 0.0)
-    edges = np.geomspace(30, 5000, 9)
+    return _curve(E, np.where(f0 < 1, (fb - f0) / np.clip(1 - f0, 1e-9, None), 0.0))
+
+
+def perase_curve(tag: str):
+    """(P_flip(E), its table) from a file in the format used before 1.3.0."""
+    r = _load(tag)
+    if "energy_loss" in r:
+        raise SystemExit(f"rad_pfail_{tag}.json includes the energy loss and holds P_loss, not "
+                         "P_flip: use loss_curves")
+    return _flip_curve(r)
+
+
+def loss_curves(tag: str) -> dict:
+    """{label: (P_loss(E), its table, complete)} for one result file.
+
+    `complete` is False for shift-only files, whose losses below 180 keV the
+    policy scripts have always left out."""
+    r = _load(tag)
+    if is_paper_v3(r):
+        print(f"  note: rad_pfail_{tag}.json is from version 3 of the paper: one energy-loss strength, "
+              "named by the folder it came from ('shift' has none), on the paper's transport model")
+        P, table = _flip_curve(r)
+        return {f"{tag} [paper version 3]": (lambda e: np.minimum(1.0, 2.0 * P(e)), table, True)}
+    if "energy_loss" not in r:
+        print(f"  WARNING: rad_pfail_{tag}.json leaves out the energy loss after a hit, so its "
+              "losses are too low (README, Known limits). It is read with the old base-error formula, "
+              "which reads lower still at small distance")
+        P, table = _flip_curve(r)
+        return {f"{tag} [no energy loss]": (lambda e: np.minimum(1.0, 2.0 * P(e)), table, False)}
+    E = np.array([e["e_keV"] for e in r["events"]])
+    out = {}
+    for c in r["energy_loss"]:
+        fn, table = _curve(E, np.array([e["p_loss"][c]["raw"] for e in r["events"]]))
+        se = np.array([e["p_loss"][c]["se"] for e in r["events"]])
+        weak = []
+        for lo, hi, p in zip(EDGES[:-1], EDGES[1:], _binned(E, table["p"])):
+            m = (E >= lo) & (E < hi)
+            if m.any() and p < 2 * np.sqrt(np.sum(se[m] ** 2)) / m.sum():
+                weak.append(f"{lo:.0f}-{hi:.0f}")
+        if weak:
+            print(f"  note: {tag} [{c}] is within 2 standard errors of zero at {', '.join(weak)} keV. "
+                  "Many hits fall there, so more shots matter for the totals (means below zero count as 0).")
+        out[f"{tag} [{c}]"] = (fn, table, True)
+    return out
+
+
+EDGES = np.geomspace(30, 5000, 9)
+
+
+def _binned(E, p):
+    """The table's values back on all bins of EDGES (nan where a bin is empty)."""
+    left = iter(p)
+    return [next(left) if ((E >= lo) & (E < hi)).any() else float("nan")
+            for lo, hi in zip(EDGES[:-1], EDGES[1:])]
+
+
+def _curve(E, d):
+    """Monotone log-log curve through the binned means of d."""
     xc, yc = [], []
-    for lo, hi in zip(edges[:-1], edges[1:]):
+    for lo, hi in zip(EDGES[:-1], EDGES[1:]):
         m = (E >= lo) & (E < hi)
         if m.any():
             xc.append(math.sqrt(lo * hi))
             yc.append(max(0.0, float(d[m].mean())))
     xc, yc = np.array(xc), np.maximum.accumulate(np.array(yc))
     pos = yc > 0
+    if not pos.any():
+        return (lambda e_keV: np.zeros_like(np.asarray(e_keV, float)),
+                {"centres_keV": xc.tolist(), "p": yc.tolist(), "slope_hi": 0.0})
     lx, ly = np.log(xc[pos]), np.log(yc[pos])
     slope = (ly[-1] - ly[-2]) / (lx[-1] - lx[-2]) if len(lx) >= 2 else 1.0
     x_first = xc[pos][0]
@@ -129,14 +211,15 @@ def main():
     ap.add_argument("--tag", default="d7_conv0.5_echo")
     ap.add_argument("--gflux", type=float, default=1.7)
     a = ap.parse_args()
-    P, curve = perase_curve(a.tag)
-    print(f"P_erase({a.tag}): " + ", ".join(
-        f"{c / 1000:.2f} MeV -> {p:.4f}" for c, p in zip(curve["centres_keV"],
-                                                         curve["p"])))
-    readings = {
-        "CORRUPTED": lambda E: np.minimum(1.0, 2.0 * P(E)),
-        "FLAGGED": lambda E: (E >= E_FLAG_KEV).astype(float),
-    }
+    readings, curves = {}, {}
+    for label, (fn, curve, _) in loss_curves(a.tag).items():
+        what = "P_flip" if "[no energy" in label or "[paper" in label else "P_loss"
+        print(f"{what}({label}): " + ", ".join(
+            f"{c / 1000:.2f} MeV -> {p:.4f}" for c, p in zip(curve["centres_keV"], curve["p"])))
+        case = label[label.index("["):]
+        readings[f"CORRUPTED {case}"] = fn
+        curves[case[1:-1]] = curve
+    readings["FLAGGED"] = lambda E: (E >= E_FLAG_KEV).astype(float)
     rows = []
     for L in LAYOUTS:
         data = ce.load(L)
@@ -150,14 +233,14 @@ def main():
                 rows.append({"layout": L, "gamma": gsrc, "reading": name,
                              **r, "xu412": x2, "xu713": x3})
                 if gsrc == "gamma-lines":
-                    print(f"{L} {name:9s}: lam {r['lam'] * 3600:8.3f}/h/chip  "
+                    print(f"{L} {name:26s}: lam {r['lam'] * 3600:8.3f}/h/chip  "
                           f"p2 {100 * r['p2']:.3f}%  p3 {100 * r['p3']:.4f}%  "
                           f"[[4,1,2]] claimed {x2['suppression_claimed']:.3g} "
                           f"achieved {x2['suppression_achieved']:.3g} | "
                           f"[[7,1,3]] claimed {x3['suppression_claimed']:.3g} "
                           f"achieved {x3['suppression_achieved']:.3g}")
     os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
-    json.dump({"tag": a.tag, "curve": curve, "rows": rows},
+    json.dump({"tag": a.tag, "curves": curves, "rows": rows},
               open(os.path.join(HERE, "results", f"rad_apply_perase_{a.tag}.json"),
                    "w"), indent=1, default=float)
 

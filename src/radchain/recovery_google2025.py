@@ -41,13 +41,15 @@ nothing. The test that is ours:
 Google's own anchor for the same quantity: xqp(0) ~= 3.2e-4 at the epicentre of
 the burst in their Fig. 3(b).
 
-NOT MODELLED, AND WHY
----------------------
+NOT MODELLED HERE, AND WHY
+--------------------------
 The T1 error burst (35 +/- 15 us) is a different observable: it needs QPs above
 the gap difference d(Delta)/h = 12 GHz, so it is about the QP energy
 distribution cooling, not the density decaying. Their Fig. 4 separates the two
 timescales explicitly. Predicting it needs a cooling model this chain does not
-have, and claiming it from a density model would be the same error as before.
+have. `radchain.energy_loss` does not predict it either: it takes the duration
+from the paper and fits the strength to the paper's median count of decayed
+qubits, and it assumes that the decay rate follows the map of the shift.
 """
 from __future__ import annotations
 

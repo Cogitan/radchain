@@ -17,6 +17,7 @@ exact Poisson intervals.
 """
 from __future__ import annotations
 
+import functools
 import glob
 import json
 import os
@@ -36,14 +37,23 @@ N = 4
 
 
 def load(L, src):
+    return _load(DATA, L, src)
+
+
+@functools.lru_cache(maxsize=None)          # every strength and threshold reads the same files
+def _load(data, L, src):
     ev, n, area, nc = [], 0, None, 5
-    for f in sorted(glob.glob(os.path.join(DATA, f"{L}_{src}_*.json"))):
+    for f in sorted(glob.glob(os.path.join(data, f"{L}_{src}_*.json"))):
         r = json.load(open(f))
         ev += [e[:5] for e in r["events"]]
         n += r["n_primaries"]
         area = r["gen_area_cm2"]
+    if area is None and L == "XQ100" and src.startswith("gamma") and glob.glob(os.path.join(data, f"{L}_muon_*.json")):
+        # the paper ran no gammas for XQ100; anything else missing is an error
+        print(f"  note: no {src} deposits for {L} in {data}; its numbers are muons only")
+        return np.empty((0, 5)), 0, None
     if area is None:
-        raise SystemExit("no deposit data at {}: copy the per-event Geant4 deposits from the data record (doi:10.5281/zenodo.24412856) to analysis/rad_data/; see README".format(DATA))
+        raise SystemExit("no {}_{} deposit data at {}: copy the per-event Geant4 deposits from the data record (doi:10.5281/zenodo.24412856) to analysis/rad_data/; see README".format(L, src, data))
     return np.asarray(ev, float).reshape(-1, 5), n, area
 
 
@@ -74,8 +84,7 @@ def main():
     readings = {"flagged >=180 keV": lambda E: (E >= 180).astype(float)}
     for tag in ("d7_conv0.25_echo", "d7_conv0.5_echo", "d7_conv1.0_echo",
                 "d7_conv0.5_noecho"):
-        P, _ = ap.perase_curve(tag)
-        readings[tag] = (lambda E, P=P: np.minimum(1.0, 2.0 * P(E)))
+        readings.update({label: fn for label, (fn, _, _) in ap.loss_curves(tag).items()})
     out = {}
     print("COUNTS at E* = 0.5 MeV (muons): events with >= 2 of 5 chips")
     for L in LAYOUTS:
@@ -90,7 +99,7 @@ def main():
         out[L] = {"counts_0p5": {"two": two, "one": one}}
     print("\nBLOCK under each erasure reading (muons + gamma-lines where run)")
     for name, fn in readings.items():
-        line = f"  {name:18s}"
+        line = f"  {name:34s}"
         ref = None
         for L in LAYOUTS:
             mu = load(L, "muon")
