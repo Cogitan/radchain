@@ -95,6 +95,8 @@ def main() -> None:
     n_data, n_res = unpack(path, a.dest)
     print(f"unpacked {n_data} deposit files into {os.path.join(a.dest, 'rad_data')} and "
           f"{n_res} P_fail results into {os.path.join(a.dest, 'results')}")
+    print("note: these P_fail results leave out the energy-loss burst after a hit "
+          "(README, Known limits); version 3 of the paper replaces them")
     if not a.zip and not a.keep_zip:
         os.remove(path)
 

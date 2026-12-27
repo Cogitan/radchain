@@ -160,6 +160,24 @@ it is not part of this repository.
 
 ## Known limits, stated before you find them
 
+- **Logical failure per hit is too low, because the energy-loss burst is not
+  modelled.** After a hit, Willow's qubits also lose energy at a raised rate for
+  tens of microseconds (arXiv:2506.18228), the main cause of detections
+  there in a circuit with an echo. `rad_pfail_physics.py` includes the frequency
+  shift only. In a test with an added energy-loss model on this package's own
+  backend (0.381 mm kernel, distance 7, echo, 11 hits of 1 to 2 MeV), the chance
+  of losing the logical qubit rose from 0.02 to between 0.21 and 0.38. The
+  range is the assumed strength and duration of the energy loss, fitted on this
+  backend to the paper's median of 9 decayed qubits. No measurement checks the
+  loss per hit. The erasure, code-block and policy scripts inherit the gap.
+  `rad_erasure_policy.py` also assumes that hits below 180 keV are harmless,
+  which fails once the energy loss is included. Deposits, phonon kernels,
+  burst footprint, detection and frequency shift are not affected.
+- **The formula that removes the code's own logical errors reads low.**
+  `rad_pfail_physics.py` and `rad_apply_perase.py` divide by 1 - f_base, and
+  should divide by 1 - 2 f_base. In our runs that reads about 18% low at
+  distance 5 and 1 to 3% low at distance 7. The erasure, code-block and policy
+  scripts inherit this too.
 - **In these models no Cu island absorbs more than 0.736 of a phonon on
   average**, the Si-to-Cu acoustic-mismatch transmission (Yelton et al. 2024,
   Table I), so the absorption-1.0 kernels overstate a Cu trap modelled this way.
@@ -269,7 +287,7 @@ it is not part of this repository.
   close to flat in energy, with 216 keV the outlier at 1.5 times off the fit.
   That is an unpublished re-analysis (2026-11-23) using the first Ramsey sample
   after each event in their Figs. 6(e) and 13, with each trace's own pre-event
-  baseline. The preprint below quotes an earlier version of the same fit, in
+  baseline. Versions 1 and 2 of the preprint below quote an earlier version of the same fit, in
   which the factor fell from 70 to 80 times at 57 to 216 keV to 22 times at 699
   keV; most of that fall came from mixing later Ramsey samples and inconsistent
   baselines into the targets. The preprint's other figure, 16 times at 699 keV
@@ -319,13 +337,16 @@ deposits) and `RADCHAIN_PY` (a Python with `geant4_pybind`).
 (hours each at the default 150 events x 1000 shots), or use the paper's, which
 `analysis/fetch_data.py` puts in place. The paper's were made with Cogitan's own
 transport model, which is not in this repository, so they will not match runs
-on the shipped backend.
+on the shipped backend. **They come from version 1.0 of the data record and leave
+out the energy-loss burst (Known limits). Version 3 of the paper replaces them;
+its curves are in the newer version of the data record.**
 
 ## Papers and data
 
 - D. Henderson, *Correlated radiation erasures limit cross-chip erasure codes in
   modular superconducting processors: a simulation study* (2026).
-  doi:10.5281/zenodo.24412996
+  doi:10.5281/zenodo.24412996. Versions 1 and 2 leave out the energy-loss burst.
+  Version 3 corrects them and withdraws their detection results.
 - Data and code: doi:10.5281/zenodo.24412856
 - This software (all versions): doi:10.5281/zenodo.24570012
 

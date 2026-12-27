@@ -5,7 +5,9 @@ physics loss curves (rad_apply_perase.perase_curve; P_loss = min(1, 2 P_flip)).
 
 Per event (5 chips, deposits E_i): flagged F_i = [E_i >= 180 keV]; lost with
 probability P_i = P_loss(E_i) (only flagged chips can be lost in this model:
-P_loss below 180 keV is ~0 and is zeroed for consistency).
+P_loss below 180 keV is set to zero). That assumption is not safe: with the
+energy-loss burst included, which rad_pfail_physics.py leaves out, version 3 of
+the preprint finds losses below 180 keV on its own transport model.
   FLAG-ALL     fail if sum F_i >= 2
   ORACLE       fail with P(>= 2 lost)
   SOFT-RANKED  fail with P(>= 2 lost) + sum_j P(only j lost) [j != argmax P]

@@ -28,6 +28,11 @@ carrying a distance-d rotated surface code):
      qubit's burst error is under 2e-4. Decoder: PyMatching on the BASE error
      model (oblivious, what ships). P_fail = (f_burst - f_base) / (1 - f_base).
 
+NOT modelled: the short burst of raised energy loss (T1) that Willow's qubits
+also show after a hit (arXiv:2506.18228). P_fail here is therefore too low. The
+P_fail formula above should also divide by 1 - 2 f_base, not 1 - f_base. See the
+README's Known limits for both.
+
     python analysis/rad_pfail_physics.py [--d 7] [--events 150] [--shots 1000]
                                       [--conv 0.5] [--noecho] [--workers 16]
 """
@@ -369,6 +374,7 @@ def main():
             print(f"  E {lo:7.0f}-{hi:7.0f} keV: n {n:3d}  mean P_fail {P[m].mean():+.3f} "
                   f"+- {se:.3f}  (unclipped; SE = larger of strike spread and shot noise{extra})")
     print("  A mean within about 2 SE of 0 is not resolved; more shots or a larger d narrow it.")
+    print("  P_fail is too low: the energy-loss burst after a hit is not modelled (README, Known limits).")
 
 
 if __name__ == "__main__":
