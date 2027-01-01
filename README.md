@@ -81,7 +81,10 @@ hx, hy = b.film_hits(n_phonons=200_000, thickness_mm=0.6,
 ```
 
 How much a back-side Cu island absorbs, from its thickness and the phonon energy,
-instead of a hand-set number:
+instead of a hand-set number. **At 1 um of Cu (all three
+models), and for `tracked` at 10 um, these values are too low and the Cu-trap
+kernels below give too many pair breaks: see "The copper traps here are too weak"
+under Known limits.**
 
 ```python
 from radchain import cu_trap
@@ -167,7 +170,7 @@ it is not part of this repository.
   it.** After a hit, Willow's qubits also lose energy at a raised rate for tens of
   microseconds (arXiv:2506.18228), and in a circuit with an echo that causes most
   of the failures here. Before 1.3.0 it was left out, and the failure per hit was
-  far too low. `energy_loss.py` fits its strength to the one measured number, a
+  far too low. `energy_loss.py` fits its strength to one measured number, a
   median of 9 decayed qubits. The duration is uncertain: the paper describes the
   burst as of order 10 us and also fits 35 +/- 15 us, from its larger bursts only.
   Hence three cases: `short` (10 us), `long` (35 us) and `weak`, which is `short`
@@ -181,6 +184,20 @@ it is not part of this repository.
   5 us, are left out. Measure qubits are exposed for the whole round, which is an
   upper estimate: with half of it (`--measure-exposure 0.5`), losses came out
   about 15 to 20% lower at 180 to 400 keV and unchanged within noise at 1 to 2 MeV.
+- **The energy-loss strength is uncertain by about -20% to +50%.** As a
+  consistency check, we refitted it on the 0.381 mm kernel to all 142 bursts in
+  Fig. 9(c) of the same paper instead of their median alone. The fit gave 1.12 per
+  us per MHz at 10 us (shipped 1.134; 95% statistical range 1.03 to 1.19) and 0.70
+  at 35 us (shipped 0.673; 0.64 to 0.76), so the shipped values stay. This is the
+  same chip and run as the first fit, so it is not independent evidence, and at
+  35 us the model still makes too few large bursts. The wider range comes from
+  changing one assumption at a time. The strength counts decay during readout as
+  if it happened in the 1 us wait: if qubits also decay in the first 0.3 us of
+  readout (our estimate), the fit falls by about 20%, so the shipped values would
+  be too high for a qubit that is only idling. A burst that builds up over 3 us
+  raises it by 19 to 46%. If 20% of qubits shift but never decay, it rises by about
+  40%. The paper's figure cannot rule out either one. How this range changes the
+  failure per hit was not run.
 - **Bursts here are narrower than Willow's (below), which lowers the failure per
   hit further.** In an unpublished test with wider bursts (a 0.8 mm kernel, a
   stand-in that no published fact supports) it was about 2 times higher averaged
@@ -189,6 +206,34 @@ it is not part of this repository.
   default `--conv 0.5` a uniform shift adds about 4% detections at 1 MHz and 10%
   at 2 MHz in the surface code here. The paper measured 2% and 5%, in a repetition
   code. `--conv 0.25` is closer.
+- **The copper traps here are too weak (found 2027-01-01, not fixed yet).** All
+  three Cu models let 73.6% of phonons into the copper but every phonon back
+  out. A flat, perfectly bonded face, which is where a figure like 73.6% comes
+  from, would let only about 15% out per try and reflect the rest back into the
+  copper. We added that reflection to a copy of the G4CMP build (not part of
+  this release) and reran six strong-trap geometries (2,304 runs, same seeds).
+  Pair breaks in the film, as a ratio to the shipped kernels:
+
+  | Model | 1 um Cu | 10 um Cu |
+  |---|---|---|
+  | `tracked` | 0.70 | 0.74 |
+  | `kaplanqp` | 0.79 | 1.00 |
+  | `yelton` | 0.81 | 0.99 |
+
+  Standard errors are 0.01 or less. So the shipped 1 um kernels, and `tracked`
+  at 10 um, give 23 to 43% more pair breaks than the same models with
+  reflection, averaged over those geometries (about 15 to 59% at single ones),
+  and the values from `cu_trap` at the same settings are too low. At 1 um the
+  shipped three-model range does not cover this: all three averages with
+  reflection fall below its low end. Geometries with less copper should change
+  less; they were not run. `kaplanqp` and `yelton` have no positions inside the
+  copper, so how they reflect is our reading, least certain for `yelton` at 1
+  um. We kept 73.6% going in; a flat face would let in about 79%, which would
+  lower pair breaks a little more (not run). So this brings the flow in and out
+  close to balance, not exactly, and it does not show that real copper has such
+  a face. Chips without Cu traps and the fixed-absorption kernels are not
+  affected. The Cu-trap numbers elsewhere in this README are from the shipped
+  kernels.
 - **In these models no Cu island absorbs more than 0.736 of a phonon on
   average**, the Si-to-Cu acoustic-mismatch transmission (Yelton et al. 2024,
   Table I), so the absorption-1.0 kernels overstate a Cu trap modelled this way.
@@ -426,8 +471,8 @@ no longer passes a threshold that cannot fail; the job script refuses missing or
 arguments; `analysis/fetch_data.py`; matplotlib dropped from `[analysis]`. 1.0.1 added
 the citation files. The interfaces above (`phonon.get_backend`, `film_hits`,
 `register_backend`, the `radchain.phonon_backends` entry point) are kept stable
-within 1.x. The limits listed above are open questions, not bugs scheduled for a
-fix.
+within 1.x. Apart from the copper exit reflection, the limits listed above are open
+questions, not bugs scheduled for a fix.
 
 ## License
 
