@@ -79,6 +79,17 @@ if [ -n "${RAD_TRAP_MODEL:-}" ] && [ "$RAD_TRAP_MODEL" != fixed ]; then
     echo "       It would run fixed absorption. Apply g4cmp/cutrap.patch and rebuild." >&2
     exit 3
   fi
+  # A binary from the 1.2.0 to 1.3.0 patch ignores RAD_CU_FACE and lets every
+  # phonon out of the Cu, so runs tagged as flat-face runs would not be.
+  if ! strings "$SO" 2>/dev/null | grep -q RAD_CU_FACE_TABLE; then
+    echo "FATAL: $SO was built from an older cutrap.patch without the two-way Cu face." >&2
+    echo "       Apply the current g4cmp/cutrap.patch and rebuild." >&2
+    exit 3
+  fi
+  export RAD_CU_FACE=${RAD_CU_FACE:-flat}
+  export RAD_CU_FACE_TABLE=${RAD_CU_FACE_TABLE:-"$(cd "$(dirname "$0")" && pwd)/cu_face.csv"}
+  [ "$RAD_CU_FACE" != flat ] || [ -f "$RAD_CU_FACE_TABLE" ] || {
+    echo "FATAL: no Cu face table at $RAD_CU_FACE_TABLE" >&2; exit 5; }
 fi
 if [ -n "${RAD_CT2_NULL:-}${RAD_CT2_KILLQP:-}" ]; then
   echo "FATAL: RAD_CT2_NULL / RAD_CT2_KILLQP are test-only switches; unset them." >&2

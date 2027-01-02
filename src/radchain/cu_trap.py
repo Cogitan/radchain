@@ -10,9 +10,9 @@ three cascade models of what happens to the phonon inside the metal.
 The quantity
 ------------
 A phonon of energy ``E`` crosses from the Si into the Cu with probability
-``P_SI_CU = 0.736`` (Yelton et al. 2024, Table I) and otherwise reflects. Inside
-the Cu it breaks electron pairs, the excitations emit lower-energy phonons, and
-some of those come back into the Si. Only phonons at or above ``cut`` (twice the
+``P_SI_CU = 0.795`` and otherwise reflects. Inside the Cu it breaks electron
+pairs, the excitations emit lower-energy phonons, and some of those come back
+into the Si. Only phonons at or above ``cut`` (twice the
 qubit film's gap) can still break pairs in the film, so
 
     p_energy = P_SI_CU * (1 - (energy of phonons >= cut that come back) / E)
@@ -23,10 +23,28 @@ removes, which is what an absorb-or-reflect boundary with probability ``p``
 removes. Both are at most ``P_SI_CU``, so a trap kernel at absorption 1.0
 overstates a Cu island in these models.
 
+The Si/Cu face
+--------------
+``face="flat"`` (default) uses one flat, perfectly bonded face for both
+directions, with the constants of La Magna and Catelani (arXiv:2607.13870,
+Table 1). For phonons spread as in equilibrium, 0.795 enter the Cu and 0.164
+leave it per try, by angle and type (``data/cu_face.csv``). The rate each model
+ends up with depends on the angles it uses: ``kaplanqp`` draws its angle evenly in
+[0, 1.47) rad, which favours steep paths, and gets out 0.25 to 0.49 of the time
+per try (0.5 to 36.9 meV, 1 and 10 um). A refused phonon stays in the Cu and can
+be absorbed before it tries again. In ``tracked`` it bounces like a mirror;
+``kaplanqp`` and ``yelton`` hold no positions, so it makes one more round trip by
+the model's own path rule, which is our reading and not in either source. Left
+out: a type change on reflection, grains and a rough face. Nothing here shows
+that real Cu has such a face.
+
+``face="open"`` is the behaviour of radchain 1.2.0 to 1.3.0: 0.736 enter (Yelton
+et al. 2024, Table I) and every phonon that reaches the face from inside leaves.
+The two directions did not balance, and the trap came out too weak.
+
 The three models
 ----------------
-They disagree by up to about 2.3x on thick Cu between 0.4 and 10 meV, and by
-more at higher energies. None is validated against measured data (the
+None is validated against measured data (the
 agreement below is code against code), so :func:`trap_absorption_range`
 reports all three.
 
@@ -34,9 +52,9 @@ reports all three.
     Depth-resolved model of G4CMP's own tracked quasiparticles in a Cu island with
     a 1 ueV gap: phonons travel in 3D, pair breaks happen at depth, and the
     excitations keep their birth depth (G4CMP moves them only in the plane).
-    It agreed with G4CMP g4cmp-V10-05-00 runs to within 0.02 in ``p_energy``
-    at 1 and 10 um, 0.4 to 10 meV, at a 0.382 meV cut (Cogitan Y1b stage,
-    private).
+    With ``face="open"`` it agreed with G4CMP g4cmp-V10-05-00 runs to within 0.02
+    in ``p_energy`` at 1 and 10 um, 0.4 to 10 meV, at a 0.382 meV cut (Cogitan
+    Y1b stage, private).
 ``kaplanqp``
     Stock ``G4CMPKaplanQP`` escape rule at gap -> 0: emission spectrum
     ~ Omega^2; an emitted phonon escapes with probability
@@ -50,22 +68,28 @@ reports all three.
 
 All three start with the incident escape ``exp(-4 d / lambda(E))`` (escape-rule
 models) or the 3D flight (tracked), split each pair break uniformly, and drop
-excitations that can no longer make a phonon at or above ``cut``. The code is a
-line-for-line port of the Y1 stage's frozen arms, so the same seed gives the same
-numbers.
+excitations that can no longer make a phonon at or above ``cut``. With
+``face="open"`` the same seed gives the same numbers as 1.2.0 to 1.3.0.
 
 Limits
 ------
-- Python models of a 1 ueV-gap Cu island, not a measurement. Tested at 1 and 10 um
-  and 0.4 to 10 meV; other thicknesses and energies run but were not compared
-  with G4CMP.
+- Python models of a 1 ueV-gap Cu island, not a measurement. Only ``tracked`` with
+  ``face="open"`` was compared with G4CMP's own quasiparticles, at 1 and 10 um and
+  0.4 to 10 meV. The flat face was checked only against the C++ copy of this code.
+  Other thicknesses and energies run but were not compared.
+- ``tracked`` assumes a cosine-weighted launch. With ``face="open"`` that choice
+  moved its values by up to about 0.06 (0.4 meV, 1 um); it was not measured again
+  for the flat face.
 - The returned spectrum is reported here, not tracked back through the chip.
   `phonon` has G4CMP kernels with the same three models built into the trap
   boundary (``trap_model``, ``cu_um``; 1 and 10 um only), which do track the
   phonons at or above ``cut`` that come back.
-- The tracked model's launch angle (cosine-weighted here) moves its values by
-  up to about 0.06 (0.4 meV, 1 um) and by 0.016 to 0.025 at 10 meV. The interface
-  factor 0.736 is an angle average applied once.
+- The way in is an average over angle and type, applied once. The way out goes by
+  angle and type in ``tracked`` and for phonons born in the Cu in ``kaplanqp``;
+  ``yelton``, and the incident phonon in both escape-rule models, have no angle
+  and use the average for the type.
+  In ``tracked``, a phonon entering through the flat face is bent toward the
+  vertical.
 - `phonon` does not interpolate between simulated kernels.
   :func:`kernel_absorptions` says which simulated values fall in the range; it
   never picks a kernel for you.
@@ -74,13 +98,26 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
+from radchain._data import CU_FACE
 from radchain.phonon import DELTA_FILM_EV
 
-#: Si -> Cu phonon transmission, Yelton et al. 2024 Table I (p_abs).
-P_SI_CU = 0.736
+#: How the Si/Cu face is treated. ``"flat"``: one flat, perfectly bonded face for
+#: both directions. ``"open"``: the 1.2.0 to 1.3.0 behaviour, where every phonon
+#: that reaches the face from inside the Cu leaves.
+FACES = ("flat", "open")
+
+#: Si -> Cu phonon transmission of the flat face, averaged over angle and type
+#: (La Magna and Catelani, arXiv:2607.13870, Table 3, acoustic mismatch).
+P_SI_CU = 0.795
+
+#: The same with ``face="open"``: Yelton et al. 2024, Table I (p_abs).
+P_SI_CU_OPEN = 0.736
+
+_P_IN = {"flat": P_SI_CU, "open": P_SI_CU_OPEN}
 
 #: Default cut: twice radchain's qubit-film gap (Al, 180 ueV), in meV.
 DEFAULT_CUT_MEV = 2.0 * DELTA_FILM_EV * 1e3
@@ -101,7 +138,31 @@ _DELTA_CU = 1e-3       # meV (1 ueV), the gap that stands in for a normal metal
 _SI_DOS = (0.093, 0.531, 0.376)          # L, ST, FT mode shares (G4CMP Si)
 _CU_DOS = (0.0565, 0.47175, 0.47175)     # Debye 1/v^3 weights for Cu
 _V_MODE = (4.828, 2.38, 2.38)            # um/ns, Cu L and T (Yelton Table I)
+_V_SI = (8.997, 5.366, 5.366)            # um/ns, Si L and T behind the face table
+_KQP_MAX_ANGLE = 1.47                    # rad, KaplanQP's own angle range
 _N_SPEC_BINS = 10
+
+
+@lru_cache(maxsize=1)
+def _face_table():
+    """Cu -> Si chance per try on the flat face: cos(angle), L, T, and the two
+    means over evenly spread arrivals (weight 2 cos)."""
+    t = np.loadtxt(CU_FACE, delimiter=",")
+    c = np.linspace(0.0, 1.0, len(t))
+    mean = [float((t[:-1, k] * c[:-1] + t[1:, k] * c[1:]).sum() / (len(t) - 1))
+            for k in (1, 2)]
+    return c, t[:, 1], t[:, 2], mean
+
+
+def _leaves(rng, mode, cos):
+    """One try at the flat face from inside the Cu: True where the phonon
+    leaves. ``mode`` 0 is L. ``cos`` None means the model has no angle."""
+    c, tl, tt, mean = _face_table()
+    if cos is None:
+        p = np.where(mode == 0, mean[0], mean[1])
+    else:
+        p = np.where(mode == 0, np.interp(cos, c, tl), np.interp(cos, c, tt))
+    return rng.random(mode.size) < p
 
 
 @dataclass(frozen=True)
@@ -124,6 +185,8 @@ class TrapAbsorption:
     spectrum_edges_meV: tuple = field(repr=False)
     #: Share of the incident energy that comes back in each bin.
     spectrum_energy_fraction: tuple = field(repr=False)
+    #: One of :data:`FACES`.
+    face: str = "flat"
 
 
 @dataclass(frozen=True)
@@ -173,20 +236,22 @@ class _Tally:
             np.add.at(self.casc_E, idx, en)
             np.add.at(self.casc_N, idx, 1)
 
-    def result(self, model, d, seed):
+    def result(self, model, d, seed, face):
+        p_in = _P_IN[face]
         K = 1.0 - self.ret_E / self.E
         KN = 1.0 - (self.ret_N > 0)
         se = lambda x: float(x.std(ddof=1) / math.sqrt(self.n))
         return TrapAbsorption(
             model=model, energy_meV=float(self.E), cu_um=float(d),
             cut_meV=float(self.cut), n=int(self.n), seed=int(seed),
-            p_energy=P_SI_CU * float(K.mean()), se_energy=P_SI_CU * se(K),
-            p_number=P_SI_CU * float(KN.mean()), se_number=P_SI_CU * se(KN),
+            p_energy=p_in * float(K.mean()), se_energy=p_in * se(K),
+            p_number=p_in * float(KN.mean()), se_number=p_in * se(KN),
             returned_mean_meV=(float(self.casc_E.sum() / self.casc_N.sum())
                                if self.casc_N.sum() else None),
             spectrum_edges_meV=tuple(float(x) for x in self.edges),
             spectrum_energy_fraction=tuple(float(x) for x in
-                                           self.spec / self.n / self.E))
+                                           self.spec / self.n / self.E),
+            face=face)
 
 
 # Emission spectra (energy of the phonon an excitation of energy Ee emits).
@@ -211,6 +276,83 @@ _ESCAPE_MODELS = {"kaplanqp": (_emit_sq, _path_kqp),
                   "yelton": (_emit_beta(2, 3), _path_yelton)}
 
 
+def _pick_mode(rng, n, dos):
+    return rng.choice(3, size=n, p=np.array(dos) / sum(dos))
+
+
+def _try_leave(rng, model, en, d, lam0, mode, cos):
+    """Flat face, escape-rule models: phonons already at the face. True where
+    the phonon gets out. A refused one makes one more round trip by the model's
+    own path rule, may be absorbed on it, and tries again."""
+    out = np.zeros(en.size, bool)
+    left = np.arange(en.size)
+    while left.size:
+        go = _leaves(rng, mode[left], None if cos is None else cos[left])
+        out[left[go]] = True
+        left = left[~go]
+        if model == "yelton":
+            trip = 4.0
+        else:
+            new = np.cos(rng.random(left.size) * _KQP_MAX_ANGLE)
+            trip = 1.0 / (new if cos is None else cos[left]) + 1.0 / new
+            if cos is None:
+                cos = np.ones(en.size)
+            cos[left] = new
+        left = left[rng.random(left.size) < np.exp(-trip * d * en[left] / lam0)]
+    return out
+
+
+def _run_escape_flat(model, E, d, n, cut, seed):
+    """:func:`_run_escape` with the flat face on the way out."""
+    emit = _ESCAPE_MODELS[model][0]
+    rng = np.random.default_rng(seed)
+    tl = _Tally(n, E, cut)
+    lam0 = _VS * _T0
+    idx = np.arange(n)
+    en = np.full(n, float(E))
+    es = rng.random(n) < np.exp(-4.0 * d * en / lam0)
+    at = np.flatnonzero(es)
+    es[at] = _try_leave(rng, model, en[at], d, lam0,
+                        _pick_mode(rng, at.size, _SI_DOS), None)
+    tl.add(idx[es], en[es], False)
+    idx, en = idx[~es], en[~es]
+    while idx.size:
+        pi, pe = _break_and_emit(rng, emit, idx, en, cut)
+        if not pi.size:
+            break
+        if model == "yelton":
+            cos, f = None, _path_yelton(rng, pi.size)
+        else:
+            half = np.where(rng.random(pi.size) < 0.5, 0.5, 1.5)
+            cos = np.cos(rng.random(pi.size) * _KQP_MAX_ANGLE)
+            f = half / cos
+        es = rng.random(pi.size) < np.exp(-f * d * pe / lam0)
+        at = np.flatnonzero(es)
+        es[at] = _try_leave(rng, model, pe[at], d, lam0,
+                            _pick_mode(rng, at.size, _CU_DOS),
+                            None if cos is None else cos[at])
+        tl.add(pi[es], pe[es], True)
+        idx, en = pi[~es], pe[~es]
+    return tl.result(model, d, seed, "flat")
+
+
+def _break_and_emit(rng, emit, idx, en, cut):
+    """Each phonon breaks one pair; the excitations emit until below the cut."""
+    u = rng.random(idx.size)
+    ex_i = np.concatenate([idx, idx])
+    ex_e = np.concatenate([u * en, (1 - u) * en])
+    pis, pes = [np.zeros(0, int)], [np.zeros(0)]
+    while ex_i.size:
+        k = ex_e >= cut
+        ex_i, ex_e = ex_i[k], ex_e[k]
+        ph = emit(rng, ex_e)
+        ex_e = ex_e - ph
+        m = ph >= cut
+        pis.append(ex_i[m])
+        pes.append(ph[m])
+    return np.concatenate(pis), np.concatenate(pes)
+
+
 def _run_escape(model, E, d, n, cut, seed):
     emit, path = _ESCAPE_MODELS[model]
     rng = np.random.default_rng(seed)
@@ -222,44 +364,28 @@ def _run_escape(model, E, d, n, cut, seed):
     tl.add(idx[es], en[es], False)
     idx, en = idx[~es], en[~es]
     while idx.size:
-        u = rng.random(idx.size)
-        ex_i = np.concatenate([idx, idx])
-        ex_e = np.concatenate([u * en, (1 - u) * en])
-        pis, pes = [], []
-        while ex_i.size:
-            k = ex_e >= cut
-            ex_i, ex_e = ex_i[k], ex_e[k]
-            if not ex_i.size:
-                break
-            ph = emit(rng, ex_e)
-            ex_e = ex_e - ph
-            m = ph >= cut
-            pis.append(ex_i[m])
-            pes.append(ph[m])
-        if not pis:
+        pi, pe = _break_and_emit(rng, emit, idx, en, cut)
+        if not pi.size:
             break
-        pi = np.concatenate(pis)
-        pe = np.concatenate(pes)
         f = path(rng, pi.size)
         es = rng.random(pi.size) < np.exp(-f * d * pe / lam0)
         tl.add(pi[es], pe[es], True)
         idx, en = pi[~es], pe[~es]
-    return tl.result(model, d, seed)
+    return tl.result(model, d, seed, "open")
 
 
-def _pick_speed(rng, n, dos):
-    m = rng.choice(3, size=n, p=np.array(dos) / sum(dos))
-    return np.array(_V_MODE)[m]
-
-
-def _run_tracked(E, d, n, cut, seed):
+def _run_tracked(E, d, n, cut, seed, face):
+    flat = face == "flat"
     rng = np.random.default_rng(seed)
     tl = _Tally(n, E, cut)
     idx = np.arange(n)
     en = np.full(n, float(E))
     z = np.zeros(n)
     mu = np.maximum(np.sqrt(rng.random(n)), 1e-12)       # cosine-weighted launch
-    v = _pick_speed(rng, n, _SI_DOS)
+    mode = _pick_mode(rng, n, _SI_DOS)
+    v = np.array(_V_MODE)[mode]
+    if flat:                                  # bent toward the vertical on the way in
+        mu = np.sqrt(1.0 - (1.0 - mu ** 2) * (v / np.array(_V_SI)[mode]) ** 2)
     first = np.ones(n, bool)
     while idx.size:
         bz_i, bz_z, bz_e = [], [], []
@@ -274,14 +400,21 @@ def _run_tracked(E, d, n, cut, seed):
             hit = ~brk
             back = hit & (mu > 0)
             ret = hit & (mu < 0)
+            bounce = np.zeros(idx.size, bool)
+            if flat:                          # refused at the face: mirror bounce, type kept
+                at = np.flatnonzero(ret)
+                bounce[at] = ~_leaves(rng, mode[at], -mu[at])
+                ret &= ~bounce
             tl.add(idx[ret & first], en[ret & first], False)
             tl.add(idx[ret & ~first], en[ret & ~first], True)
             # back face: diffuse (Lambertian), mode kept
             z = np.where(back, d, z)
             mu = np.where(back, -np.maximum(np.sqrt(rng.random(idx.size)), 1e-12), mu)
-            keep = back
-            idx, en, z, mu, v, first = (idx[keep], en[keep], z[keep], mu[keep],
-                                        v[keep], first[keep])
+            z = np.where(bounce, 0.0, z)
+            mu = np.where(bounce, -mu, mu)
+            keep = back | bounce
+            idx, en, z, mu, v, first, mode = (idx[keep], en[keep], z[keep], mu[keep],
+                                              v[keep], first[keep], mode[keep])
         bi = np.concatenate(bz_i)
         bzz = np.concatenate(bz_z)
         be = np.concatenate(bz_e)
@@ -312,33 +445,39 @@ def _run_tracked(E, d, n, cut, seed):
         en = np.concatenate(ne)
         mu = rng.uniform(-1, 1, idx.size)
         mu = np.where(np.abs(mu) < 1e-12, 1e-12, mu)
-        v = _pick_speed(rng, idx.size, _CU_DOS)
+        mode = _pick_mode(rng, idx.size, _CU_DOS)
+        v = np.array(_V_MODE)[mode]
         first = np.zeros(idx.size, bool)
-    return tl.result("tracked", d, seed)
+    return tl.result("tracked", d, seed, face)
 
 
 def trap_absorption(energy_meV: float, cu_um: float, *, model: str = "tracked",
                     cut_meV: float = DEFAULT_CUT_MEV, n: int = 20_000,
-                    seed: int = 1) -> TrapAbsorption:
+                    seed: int = 1, face: str = "flat") -> TrapAbsorption:
     """Absorption of one phonon energy by a Cu island ``cu_um`` thick.
 
     ``model`` is one of :data:`MODELS`. ``n`` phonons are simulated; the
     standard errors in the result shrink as 1/sqrt(n) (about 0.001 at the
-    default). The same arguments always give the same answer.
+    default). The same arguments always give the same answer. ``face="open"``
+    gives the numbers of radchain 1.2.0 to 1.3.0, which overstate what comes back.
     """
     if model not in MODELS:
         raise ValueError(f"model must be one of {MODELS}, got {model!r}")
+    if face not in FACES:
+        raise ValueError(f"face must be one of {FACES}, got {face!r}")
     _check(energy_meV, cu_um, cut_meV, n)
     if model == "tracked":
         return _run_tracked(float(energy_meV), float(cu_um), int(n),
-                            float(cut_meV), seed)
-    return _run_escape(model, float(energy_meV), float(cu_um), int(n),
-                       float(cut_meV), seed)
+                            float(cut_meV), seed, face)
+    run = _run_escape_flat if face == "flat" else _run_escape
+    return run(model, float(energy_meV), float(cu_um), int(n),
+               float(cut_meV), seed)
 
 
 def spectrum_absorption(energies_meV, weights, cu_um: float, *,
                         model: str = "tracked", cut_meV: float = DEFAULT_CUT_MEV,
-                        n: int = 20_000, seed: int = 1) -> float:
+                        n: int = 20_000, seed: int = 1,
+                        face: str = "flat") -> float:
     """Energy-weighted ``p_energy`` for a spectrum of incident phonons.
 
     ``weights`` are relative phonon counts at ``energies_meV``. The result is
@@ -353,13 +492,13 @@ def spectrum_absorption(energies_meV, weights, cu_um: float, *,
     if np.any(~np.isfinite(w)) or np.any(w < 0) or w.sum() <= 0:
         raise ValueError("weights must be finite, non-negative and not all zero")
     p = np.array([trap_absorption(float(x), cu_um, model=model, cut_meV=cut_meV,
-                                  n=n, seed=seed).p_energy for x in e])
+                                  n=n, seed=seed, face=face).p_energy for x in e])
     return float((w * e * p).sum() / (w * e).sum())
 
 
 def trap_absorption_range(energy_meV, cu_um: float, *, weights=None,
                           cut_meV: float = DEFAULT_CUT_MEV, n: int = 20_000,
-                          seed: int = 1) -> TrapRange:
+                          seed: int = 1, face: str = "flat") -> TrapRange:
     """``p_energy`` from all three models, for one energy or a weighted spectrum.
 
     Pass a single energy, or an array of energies with ``weights`` (relative
@@ -372,14 +511,16 @@ def trap_absorption_range(energy_meV, cu_um: float, *, weights=None,
             raise ValueError("pass weights with an array of energies, or a "
                              "single energy without weights")
         vals = {m: trap_absorption(float(energy_meV), cu_um, model=m,
-                                   cut_meV=cut_meV, n=n, seed=seed).p_energy
+                                   cut_meV=cut_meV, n=n, seed=seed,
+                                   face=face).p_energy
                 for m in MODELS}
     else:
         vals = {m: spectrum_absorption(energy_meV, weights, cu_um, model=m,
-                                       cut_meV=cut_meV, n=n, seed=seed)
+                                       cut_meV=cut_meV, n=n, seed=seed, face=face)
                 for m in MODELS}
     return TrapRange(cu_um=float(cu_um), cut_meV=float(cut_meV), values=vals,
-                     low=min(vals.values()), high=max(vals.values()))
+                     low=min(vals.values()), high=max(vals.values()),
+                     ceiling=_P_IN[face])
 
 
 def kernel_absorptions(trap_range: TrapRange,

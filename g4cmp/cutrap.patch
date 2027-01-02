@@ -3,7 +3,7 @@ applied on top of l3trap.patch. SPDX-License-Identifier: GPL-3.0
 A modification of G4CMP files, distributed under GPL-3.0 like G4CMP itself;
 see g4cmp/NOTICE and g4cmp/COPYING. patch(1) and git apply ignore this header.
 
-diff -ruN -x build -x '*.orig' a/include/CT2Actions.hh b/include/CT2Actions.hh
+diff -ruN -x build -x harness -x '*.orig' a/include/CT2Actions.hh b/include/CT2Actions.hh
 --- a/include/CT2Actions.hh
 +++ b/include/CT2Actions.hh
 @@ -0,0 +1,59 @@
@@ -66,7 +66,7 @@ diff -ruN -x build -x '*.orig' a/include/CT2Actions.hh b/include/CT2Actions.hh
 +};
 +
 +#endif
-diff -ruN -x build -x '*.orig' a/include/CT2OnStep.hh b/include/CT2OnStep.hh
+diff -ruN -x build -x harness -x '*.orig' a/include/CT2OnStep.hh b/include/CT2OnStep.hh
 --- a/include/CT2OnStep.hh
 +++ b/include/CT2OnStep.hh
 @@ -0,0 +1,35 @@
@@ -105,10 +105,10 @@ diff -ruN -x build -x '*.orig' a/include/CT2OnStep.hh b/include/CT2OnStep.hh
 +}
 +}  // namespace CT2
 +#endif
-diff -ruN -x build -x '*.orig' a/include/CT2Trap.hh b/include/CT2Trap.hh
+diff -ruN -x build -x harness -x '*.orig' a/include/CT2Trap.hh b/include/CT2Trap.hh
 --- a/include/CT2Trap.hh
 +++ b/include/CT2Trap.hh
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,340 @@
 +// CT2Trap.hh: the CT2 copper trap for radchain's l3trap example (PREREG-CT2 s.3.2, frozen r3
 +// 2026-12-14). Knob parsing, the trap tally, RadCuTrapElectrode and the copper surface.
 +// SPDX-License-Identifier: GPL-3.0 (uses and subclasses G4CMP; see radchain g4cmp/NOTICE).
@@ -116,8 +116,8 @@ diff -ruN -x build -x '*.orig' a/include/CT2Trap.hh b/include/CT2Trap.hh
 +// RAD_TRAP_MODEL unset or "fixed": the record behaviour; the tally and hit rule still run and
 +//   draw no random numbers.
 +// RAD_TRAP_MODEL = tracked | kaplanqp | yelton: the trap surface keeps its 520/350 GHz scattering
-+//   with pAbs 0, pRefl 1, and carries a RadCuTrapElectrode (filmAbsorption 0.736). A hit enters the
-+//   copper with probability 0.736 (stock IsNearElectrode); the electrode runs rad_cucascade.hh and
++//   with pAbs 0, pRefl 1, and carries a RadCuTrapElectrode (filmAbsorption 0.795, or 0.736 with
++//   RAD_CU_FACE=open). A hit enters the copper with that probability (stock IsNearElectrode); the electrode runs rad_cucascade.hh and
 +//   hands the returned phonons (all >= cut) to the stock emission branches.
 +// Test-only: RAD_CT2_NULL=1 (gate K0z: filmAbsorption 1, cascade skipped, deposit E_in, no
 +//   returns); RAD_CT2_KILLQP=1 (gate K0h: QP tracks killed at stacking). Both need a copper model.
@@ -148,7 +148,6 @@ diff -ruN -x build -x '*.orig' a/include/CT2Trap.hh b/include/CT2Trap.hh
 +namespace CT2 {
 +
 +constexpr double kCutMeV = 0.3503131;              // s.2.4: just below 2 Delta(Teff) of the Al film
-+constexpr double kFilmAbs = radct2::kPSiCu;         // 0.736
 +constexpr int NBIN = 60;                            // log bins 1 ueV .. 40 meV, plus under/overflow
 +inline double MeV2G4(double e_meV) { return e_meV * 1.e-3 * CLHEP::eV; }
 +inline double G42MeV(double e) { return e / (1.e-3 * CLHEP::eV); }
@@ -415,7 +414,7 @@ diff -ruN -x build -x '*.orig' a/include/CT2Trap.hh b/include/CT2Trap.hh
 +};
 +
 +// Copper trap surface: the record trap surface's flags with pAbs 0, its 520/350 GHz scattering,
-+// filmAbsorption 0.736 (1 under RAD_CT2_NULL), and a RadCuTrapElectrode.
++// filmAbsorption as above (1 under RAD_CT2_NULL), and a RadCuTrapElectrode.
 +// Flags (qAbs,qRefl,eMinK,hMinK, pAbs,pRefl,pSpec,pMinK, qpAbs,qpRefl) = (0,1,0,0, 0,1,0,0, 0,1).
 +inline G4CMPSurfaceProperty* MakeCuSurface(const G4String& name) {
 +  const Config& c = Cfg();
@@ -425,7 +424,7 @@ diff -ruN -x build -x '*.orig' a/include/CT2Trap.hh b/include/CT2Trap.hh
 +  const std::vector<G4double> empty = {};
 +  s->AddScatteringProperties(520., 350., anh, empty, empty, ghz, ghz, ghz);
 +  auto mpt = s->GetPhononMaterialPropertiesTablePointer();
-+  G4CMP::UpdateMPT(mpt, "filmAbsorption", c.null ? 1.0 : kFilmAbs);
++  G4CMP::UpdateMPT(mpt, "filmAbsorption", c.null ? 1.0 : radct2::Exit().Entry());
 +  s->SetPhononElectrode(new RadCuTrapElectrode(c.model, c.d_um, kCutMeV, c.null));
 +  return s;
 +}
@@ -442,15 +441,18 @@ diff -ruN -x build -x '*.orig' a/include/CT2Trap.hh b/include/CT2Trap.hh
 +                e ? e->CutMeV() : -1., g("filmAbsorption"), g("absProb"), g("reflProb"),
 +                Cfg().null ? " NULL" : "");
 +  G4cout << line << G4endl;
++  const radct2::ExitRule& X = radct2::Exit();
++  std::snprintf(line, sizeof line, "RAD CUFACE face=%s avL=%.6f avT=%.6f tablesum=%.6f", X.Name(), X.av[0], X.av[1], X.sum);
++  G4cout << line << G4endl;
 +}
 +
 +}  // namespace CT2
 +
 +#endif
-diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascade.hh
+diff -ruN -x build -x harness -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascade.hh
 --- a/include/rad_cucascade.hh
 +++ b/include/rad_cucascade.hh
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,283 @@
 +// rad_cucascade.hh: radchain's three Cu-trap cascade models in C++ (PREREG-CT2 s.3.1, frozen r3
 +// 2026-12-14). A header-only port of radchain.cu_trap (option 1; sha256 2a579de3...), itself a
 +// port of the Yelton Y1 stage's frozen Python arms (y1/arms.py).
@@ -477,6 +479,8 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +#include "CLHEP/Random/RandomEngine.h"
 +#include <algorithm>
 +#include <cmath>
++#include <cstdio>
++#include <cstdlib>
 +#include <string>
 +#include <vector>
 +
@@ -490,7 +494,8 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +constexpr double kSiDOS[3] = {0.093, 0.531, 0.376};        // L, ST, FT shares (G4CMP Si)
 +constexpr double kCuDOS[3] = {0.0565, 0.47175, 0.47175};   // Debye 1/v^3 weights for Cu
 +constexpr double kVMode[3] = {4.828, 2.38, 2.38};          // um/ns: Cu L and T (Yelton Table I)
-+constexpr double kPSiCu = 0.736;       // Si-to-Cu factor: used by the electrode, not here
++constexpr double kPSiCuOpen = 0.736;   // Si-to-Cu factor with RAD_CU_FACE=open (Yelton Table I)
++constexpr double kPSiCuFlat = 0.795;   // the same for the flat face (arXiv:2607.13870, Table 3)
 +constexpr double kMuMin = 1e-12;       // floor on |cos| as in cu_trap
 +
 +inline bool ParseModel(const std::string& s, Model& m) {
@@ -508,6 +513,52 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +  }
 +  return "?";
 +}
++
++// The Cu/Si face. RAD_CU_FACE = flat (default): one flat, perfectly bonded face for both directions, entry
++// kPSiCuFlat and exit by angle and type from the table RAD_CU_FACE_TABLE (g4cmp/cu_face.csv); a refused phonon
++// stays in the Cu. RAD_CU_FACE = open: the 1.2.0 to 1.3.0 behaviour, entry kPSiCuOpen and every phonon leaves.
++struct ExitRule {
++  enum Mode { kOpen, kTable } mode = kOpen;
++  std::vector<double> t[2];                            // [0] L, [1] T, even steps in cos
++  double av[2] = {1., 1.};                             // flux average: integral of 2 c T(c) dc
++  double sum = 0.;                                     // table checksum for the run print
++  long tries = 0, left = 0;
++  ExitRule() {
++    const char* m = std::getenv("RAD_CU_FACE"); const std::string s = m ? m : "flat";
++    if (s == "open") return;
++    if (s != "flat") { std::fprintf(stderr, "RAD ERROR: RAD_CU_FACE must be flat or open, got '%s'\n", s.c_str()); std::exit(3); }
++    mode = kTable;
++    const char* f = std::getenv("RAD_CU_FACE_TABLE"); FILE* fp = f ? std::fopen(f, "r") : nullptr;
++    if (!fp) { std::fprintf(stderr, "RAD ERROR: RAD_CU_FACE=flat needs RAD_CU_FACE_TABLE=<g4cmp/cu_face.csv>\n"); std::exit(3); }
++    for (int ch = std::fgetc(fp); ch != '\n' && ch != EOF; ch = std::fgetc(fp)) {}   // header line
++    double c, a, b;
++    while (std::fscanf(fp, "%lf,%lf,%lf", &c, &a, &b) == 3) {
++      t[0].push_back(a); t[1].push_back(b); sum += a + b;
++    }
++    std::fclose(fp);
++    if (t[0].size() != 4001) { std::fprintf(stderr, "RAD ERROR: RAD_CU_FACE_TABLE is not the 4001-row cu_face.csv\n"); std::exit(3); }
++    for (int k = 0; k < 2; ++k) {
++      av[k] = 0.; const int n = 4000;
++      for (int i = 0; i < n; ++i) av[k] += (t[k][i] * i / n + t[k][i + 1] * (i + 1) / n) / n;
++    }
++  }
++  bool On() const { return mode == kTable; }
++  const char* Name() const { return mode == kOpen ? "open" : "flat"; }
++  double Entry() const { return mode == kOpen ? kPSiCuOpen : kPSiCuFlat; }
++  double T(int type, double c) const {
++    const auto& y = t[type == 0 ? 0 : 1];
++    const double x = std::min(1., std::max(0., c)) * (y.size() - 1);
++    const size_t i = std::min((size_t)x, y.size() - 2);
++    return y[i] + (x - i) * (y[i + 1] - y[i]);
++  }
++  double Av(int type) const { return av[type == 0 ? 0 : 1]; }
++  bool Leaves(CLHEP::HepRandomEngine& eng, double chance) {
++    ++tries; const bool go = eng.flat() < chance; if (go) ++left; return go;
++  }
++};
++inline ExitRule& Exit() { static ExitRule r; return r; }
++constexpr double kVSi[3] = {8.997, 5.366, 5.366};      // um/ns: Si speeds behind the table (direction averages)
++constexpr double kKqpMaxAngle = 1.47;                  // KaplanQP's own angle range
 +
 +namespace detail {
 +
@@ -537,19 +588,38 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +}
 +
 +// Path factors in units of d for a phonon emitted inside the film.
-+inline double PathKqp(CLHEP::HepRandomEngine& eng) {
++inline double PathKqp(CLHEP::HepRandomEngine& eng, double& c) {
 +  const double f = (eng.flat() < 0.5) ? 0.5 : 1.5;
-+  return f / std::cos(eng.flat() * 1.47);
++  c = std::cos(eng.flat() * kKqpMaxAngle);
++  return f / c;
 +}
 +inline double PathYelton(CLHEP::HepRandomEngine& eng) {
 +  return (eng.flat() < 0.5) ? 1.0 : 3.0;
++}
++
++// Escape-rule models: a phonon already at the Si face (type and angle cosine given; cosine < 0 means the
++// model has no angle for this trip, use the average chance). True if it leaves, false if absorbed on a later trip.
++inline bool TryLeave(Model m, double E, double d, double lam0, int type, double c, CLHEP::HepRandomEngine& eng) {
++  ExitRule& X = Exit();
++  for (;;) {
++    if (X.Leaves(eng, c < 0 ? X.Av(type) : X.T(type, c))) return true;
++    double trip;                                       // round trip, in units of d
++    if (m == Model::kYelton) trip = 4.0;
++    else {
++      const double c2 = std::cos(eng.flat() * kKqpMaxAngle);
++      trip = 1.0 / (c < 0 ? c2 : c) + 1.0 / c2;
++      c = c2;
++    }
++    if (!(eng.flat() < std::exp(-trip * d * E / lam0))) return false;
++  }
 +}
 +
 +// Escape-rule models (cu_trap._run_escape), one incident phonon.
 +inline void RunEscape(Model m, double E, double d, double cut, CLHEP::HepRandomEngine& eng,
 +                      std::vector<double>& out, bool& incident) {
 +  const double lam0 = kVS * kT0;
-+  if (eng.flat() < std::exp(-4.0 * d * E / lam0)) {   // incident escape
++  if (eng.flat() < std::exp(-4.0 * d * E / lam0) &&     // incident escape
++      (!Exit().On() || TryLeave(m, E, d, lam0, PickMode(eng, kSiDOS), -1.0, eng))) {
 +    out.push_back(E);
 +    incident = true;
 +    return;
@@ -570,8 +640,11 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +    }
 +    film.clear();
 +    for (double pe : fresh) {
-+      const double f = (m == Model::kYelton) ? PathYelton(eng) : PathKqp(eng);
-+      if (eng.flat() < std::exp(-f * d * pe / lam0)) out.push_back(pe);
++      double c = -1.0, f;
++      if (m == Model::kYelton) f = PathYelton(eng);
++      else f = PathKqp(eng, c);
++      if (eng.flat() < std::exp(-f * d * pe / lam0) &&
++          (!Exit().On() || TryLeave(m, pe, d, lam0, PickMode(eng, kCuDOS), c, eng))) out.push_back(pe);
 +      else film.push_back(pe);
 +    }
 +  }
@@ -579,16 +652,21 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +
 +// Tracked model (cu_trap._run_tracked), one incident phonon. Phonons fly in 3D; pair breaks
 +// happen at depth; the excitations keep their birth depth.
-+struct Ph { double e, z, mu, v; bool first; };
++struct Ph { double e, z, mu, v; bool first; int type; };
 +
 +inline void RunTracked(double E, double d, double cut, CLHEP::HepRandomEngine& eng,
 +                       std::vector<double>& out, bool& incident) {
 +  std::vector<Ph> flights, fresh;
 +  std::vector<double> bz, be;                           // break depths and energies
 +  {
-+    const double mu = std::max(std::sqrt(eng.flat()), kMuMin);   // cosine-weighted launch
-+    const double v = kVMode[PickMode(eng, kSiDOS)];
-+    flights.push_back(Ph{E, 0.0, mu, v, true});
++    double mu = std::max(std::sqrt(eng.flat()), kMuMin);   // cosine-weighted launch
++    const int type = PickMode(eng, kSiDOS);
++    const double v = kVMode[type];
++    if (Exit().On()) {                                // bent toward the vertical on the way in
++      const double r = v / kVSi[type];
++      mu = std::sqrt(1.0 - (1.0 - mu * mu) * r * r);
++    }
++    flights.push_back(Ph{E, 0.0, mu, v, true, type});
 +  }
 +  while (!flights.empty()) {
 +    bz.clear(); be.clear();
@@ -601,6 +679,10 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +        if (p.mu > 0) {                                 // back face: Lambertian, mode kept
 +          p.z = d;
 +          p.mu = -std::max(std::sqrt(eng.flat()), kMuMin);
++          continue;
++        }
++        if (Exit().On() && !Exit().Leaves(eng, Exit().T(p.type, -p.mu))) {   // mirror bounce, type kept
++          p.z = 0.0; p.mu = -p.mu;
 +          continue;
 +        }
 +        out.push_back(p.e);                             // back into the Si
@@ -620,8 +702,8 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +          if (om >= cut) {
 +            double mu = 2.0 * eng.flat() - 1.0;         // isotropic emission
 +            if (std::fabs(mu) < kMuMin) mu = kMuMin;
-+            const double v = kVMode[PickMode(eng, kCuDOS)];
-+            fresh.push_back(Ph{om, bz[i], mu, v, false});
++            const int type = PickMode(eng, kCuDOS);
++            fresh.push_back(Ph{om, bz[i], mu, kVMode[type], false, type});
 +          }
 +        }
 +      }
@@ -654,7 +736,7 @@ diff -ruN -x build -x '*.orig' a/include/rad_cucascade.hh b/include/rad_cucascad
 +}  // namespace radct2
 +
 +#endif
-diff -ruN -x build -x '*.orig' a/src/QuasiparticleActionInitialization.cc b/src/QuasiparticleActionInitialization.cc
+diff -ruN -x build -x harness -x '*.orig' a/src/QuasiparticleActionInitialization.cc b/src/QuasiparticleActionInitialization.cc
 --- a/src/QuasiparticleActionInitialization.cc
 +++ b/src/QuasiparticleActionInitialization.cc
 @@ -9,9 +9,14 @@
@@ -673,7 +755,7 @@ diff -ruN -x build -x '*.orig' a/src/QuasiparticleActionInitialization.cc b/src/
 +  SetUserAction(new CT2Run);
    SetUserAction(new QuasiparticleSteppingAction);
  } 
-diff -ruN -x build -x '*.orig' a/src/QuasiparticleDetectorConstruction.cc b/src/QuasiparticleDetectorConstruction.cc
+diff -ruN -x build -x harness -x '*.orig' a/src/QuasiparticleDetectorConstruction.cc b/src/QuasiparticleDetectorConstruction.cc
 --- a/src/QuasiparticleDetectorConstruction.cc
 +++ b/src/QuasiparticleDetectorConstruction.cc
 @@ -39,6 +39,7 @@
@@ -733,7 +815,7 @@ diff -ruN -x build -x '*.orig' a/src/QuasiparticleDetectorConstruction.cc b/src/
        G4cout << "RAD: no trap islands (stock geometry)" << G4endl;
      }
    }
-diff -ruN -x build -x '*.orig' a/src/QuasiparticleSteppingAction.cc b/src/QuasiparticleSteppingAction.cc
+diff -ruN -x build -x harness -x '*.orig' a/src/QuasiparticleSteppingAction.cc b/src/QuasiparticleSteppingAction.cc
 --- a/src/QuasiparticleSteppingAction.cc
 +++ b/src/QuasiparticleSteppingAction.cc
 @@ -21,6 +21,7 @@

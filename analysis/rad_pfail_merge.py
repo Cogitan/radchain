@@ -25,11 +25,12 @@ def merge(tag, overwrite=False):
     for p in parts:
         r = json.load(open(p))
         keys = ("d", "shots", "conv", "echo", "p_base", "k_khz_per_keV",
-                "backend", "phonon", "nph", "energy_loss", "full_window")
+                "backend", "phonon", "nph", "energy_loss", "full_window", "cu_face")
         head = head or {k: r.get(k) for k in keys}
         for k in keys:
             if r.get(k) != head[k]:
                 raise SystemExit(f"{p}: {k} differs ({r.get(k)} vs {head[k]})"
+                                 + ("; a Cu-trap part without it is from before 1.4.0, when the traps were too weak: rerun it" if k == "cu_face" else "")
                                  + ("; pass the same --k and --g to every part" if k in ("k_khz_per_keV", "energy_loss") else ""))
         seeds.append(r.get("seed"))
         for e in r["events"]:

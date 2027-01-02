@@ -28,7 +28,8 @@ distributed under GPL-3.0, like l3trap.patch.
 Modified 2026-12-14: the back-side trap islands get an energy-dependent Cu
 cascade under RAD_TRAP_MODEL (with RAD_TRAP_THICK_UM) as an alternative to the
 fixed absorption probability, which stays the default, and each run writes a
-per-call tally.
+per-call tally. Modified 2027-01-01: one flat Si/Cu face for both directions
+(RAD_CU_FACE, RAD_CU_FACE_TABLE).
 
 All existing copyright and license notices in the patched files are preserved.
 

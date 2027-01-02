@@ -542,6 +542,8 @@ def main():
            "p_base": P_BASE, "k_khz_per_keV": k,
            "backend": a.backend or "g4cmp-kernel", "phonon": phonon,
            "seed": a.seed, "nph": a.nph}
+    if a.trap_model is not None and a.backend in (None, "g4cmp-kernel"):
+        out["cu_face"] = "flat"     # before 1.4.0 the Cu kernels let every phonon back out
     if on:
         out["energy_loss"] = {c: {"g_per_us_mhz": v.g_per_us_mhz, "t_us": v.t_us,
                                  "measure_exposure": v.measure_exposure} for c, v in loss.items()}

@@ -116,11 +116,17 @@ patch -p1 < <repo>/g4cmp/cutrap.patch     # then build as above
 |---|---|
 | `RAD_TRAP_MODEL` | unset or `fixed`: the `RAD_TRAP_ABS` behaviour of `l3trap.patch`. `tracked`, `kaplanqp` or `yelton`: the Cu cascade model (`radchain.cu_trap` documents all three) |
 | `RAD_TRAP_THICK_UM` | Cu thickness; must be 1 or 10 under a copper model (the binary refuses anything else) |
+| `RAD_CU_FACE` | `flat` (default): one flat, bonded Si/Cu face for both directions. `open`: the 1.2.0 to 1.3.0 behaviour, 0.736 in and every phonon out |
+| `RAD_CU_FACE_TABLE` | absolute path to `g4cmp/cu_face.csv`, the chance of leaving the Cu by angle and type; needed for `flat`. `l3_kernel_job.sh` sets it |
 
 Under a copper model a phonon reaching an island enters the Cu with
-probability 0.736 (Yelton et al. 2024, Table I) and otherwise keeps the
-surface's own scattering. Inside, the cascade runs in
-`include/rad_cucascade.hh`, a port of `cu_trap`. Returned phonons at or above
+probability 0.795 and otherwise keeps the surface's own scattering. Inside, the
+cascade runs in `include/rad_cucascade.hh`, which matches `cu_trap`. A phonon that
+reaches the face from inside leaves with the chance in the table (0.164 on
+average for phonons spread as in equilibrium; `kaplanqp` uses its own steeper
+angles and gets out 0.25 to 0.49 of the time at 0.5 to 36.9 meV) and otherwise stays in the Cu. Both numbers come from one flat face with
+the constants of La Magna and Catelani (arXiv:2607.13870, Table 1). The table was computed with Cogitan's own flat-face solver
+(not in this release), which gives that paper's Cu/Si averages to three decimals. Returned phonons at or above
 the cut are re-emitted into the substrate, and lower-energy returns are
 dropped. The cut is 0.3503131 meV, just below 2 Delta(Teff) of the example's Al
 film (Delta0 176 ueV). `radchain.phonon` uses 180 ueV, Yelton's Al gap, as its
@@ -133,7 +139,18 @@ copper model when the binary lacks `cutrap.patch` (a plain `l3trap.patch` build
 would ignore `RAD_TRAP_MODEL` and run fixed absorption), and it refuses the
 test-only switches.
 
-**Checks it passed (Cogitan CT2 stage, 2026-12-15).** The trap is consulted on
+**Checks this build passed with the flat face (Cogitan, 2027-01-01).** With
+`RAD_CU_FACE=open`, 18 runs across all six (model, thickness) cells reproduced the
+old pair breaks and trap tally exactly. The C++ and Python cascades agreed in 30 of 30
+(model, thickness, energy) cells, the largest difference 0.0016; that tests the coding,
+not the physics. Over the 9,216 runs 0.7945 to 0.7956 of island hits entered the Cu in
+each cell, against 0.795 set; the energy kept per call inside the full simulation
+matched each model run alone within 0.002; and energy closed in every call. Four runs
+aborted in teardown (rc 134) after complete output; each repeated byte for byte twice
+more and was kept (these four records have `wall_s` 0). One segfaulted (rc 139) after complete output and was kept.
+
+**Checks the 1.2.0 to 1.3.0 build passed (`RAD_CU_FACE=open` today; Cogitan CT2
+stage, 2026-12-15).** The trap is consulted on
 0.735 to 0.736 of island hits, the set rate. All six (model, thickness) cells
 sit slightly below 0.736, about 0.1% low in total, and the cause is not
 established. Per-call absorption inside the full simulation matched each model
@@ -158,9 +175,12 @@ folder.
 |---|---|
 | 2 | not exactly seven arguments, or a tag that is empty or not letters, digits, `.`, `_`, `-` (checked before any folder is deleted) |
 | 2 | `RAD_CT2_NULL` or `RAD_CT2_KILLQP` is set (test-only switches) |
-| 3 | a `RAD_*` geometry variable is set but the detector library has no knobs, or `RAD_TRAP_MODEL` names a copper model but the library lacks `cutrap.patch` |
+| 3 | a `RAD_*` geometry variable is set but the detector library has no knobs, or `RAD_TRAP_MODEL` names a copper model but the library lacks `cutrap.patch` or was built from the 1.2.0 to 1.3.0 version of it |
 | 4 | `libG4cmp.so` resolves outside the `-1141` install |
-| 5 | no G4CMP macro at `RAD_BASE_MAC` (default: `g4cmp/base.mac`) |
+| 5 | no G4CMP macro at `RAD_BASE_MAC` (default: `g4cmp/base.mac`), or no table at `RAD_CU_FACE_TABLE` under the flat face |
+
+The tag and the scored JSON do not record the face. Keep `open` and `flat` runs in
+separate folders; `radchain.phonon` reads every `c_*` tag as the same kind of run.
 
 The ldd check runs **after** the script exports `LD_LIBRARY_PATH`, so it tests
 what will actually be loaded rather than what the binary was linked against.

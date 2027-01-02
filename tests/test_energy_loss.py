@@ -402,6 +402,27 @@ def test_command_line(cli, capsys):
     assert again["energy_loss"] == new["energy_loss"] and again["events"] != new["events"]
 
 
+def test_old_cu_trap_results_are_not_replaced_or_merged(cli, tmp_path, monkeypatch):
+    """Before 1.4.0 the Cu traps were too weak, and the files did not say so."""
+    import rad_pfail_merge as mg
+    monkeypatch.setattr(mg, "HERE", str(tmp_path))
+    cu = ("--trap-model", "yelton", "--cu-um", "10", "--trap-pitch", "0.5", "--trap-coverage", "0.5")
+    for k in ("1", "2"):
+        files = cli(*cu, "--seed", k, "--tag", f"x_part0{k}")
+    assert all(f["cu_face"] == "flat" for f in files.values())
+    mg.merge("x")
+    res = tmp_path / "results"
+    assert json.loads((res / "rad_pfail_x.json").read_text())["cu_face"] == "flat"
+    old = files["rad_pfail_x_part02.json"]
+    del old["cu_face"]
+    (res / "rad_pfail_x_part02.json").write_text(json.dumps(old))
+    with pytest.raises(SystemExit, match="before 1.4.0"):
+        mg.merge("x")
+    with pytest.raises(SystemExit, match="cu_face"):
+        cli(*cu, "--seed", "2", "--tag", "x_part02")
+    assert "cu_face" not in cli("--tag", "plain")["rad_pfail_plain.json"]
+
+
 @pytest.mark.parametrize("argv", [["--energy-loss", "off", "--g", "1", "1"], ["--energy-loss", "off", "--full-window"],
                                   ["--shots", "0"], ["--measure-exposure", "2"], ["--g", "-1", "1"]])
 def test_command_line_refuses(cli, argv):

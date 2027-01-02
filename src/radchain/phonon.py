@@ -31,7 +31,7 @@ interface and ships one backend:
     `radchain.cu_trap`), and which sends phonons at or above the qubit film's
     pair-breaking cut back into the substrate. Copper islands are 1 or 10 um
     thick, at the same 150 geometries as the ``g_*`` grid. The models disagree
-    (median 1.12x in births at 1 um, 1.22x at 10 um, up to 2.1x), and no open
+    (median 1.08x in births at 1 um, 1.06x at 10 um, up to 1.6x), and no open
     measurement picks one, so :meth:`G4CMPKernelBackend.film_fraction_range`
     gives all three for a geometry.
 

@@ -1,4 +1,4 @@
-"""Copper-trap kernels (`c_*`, CT2 stage) in the G4CMP-kernel backend."""
+"""Copper-trap kernels (`c_*`, flat Cu face) in the G4CMP-kernel backend."""
 import gzip
 import json
 import math
@@ -205,11 +205,11 @@ def test_a_kernel_config_round_trips_through_kernel(backend):
         assert backend.kernel(**asdict(cfg)).config == cfg
 
 
-def test_the_record_matches_the_graded_ct2_numbers():
-    """Pins against RESULT-CT2 / grade.out, to catch a damaged or re-packed file."""
+def test_the_record_matches_the_graded_numbers():
+    """Pins against the graded flat-face runs, to catch a damaged, re-packed or older file."""
     recs = _cu_records()
     a1 = next(r for r in recs if r["tag"] == "c_kaplanqp_d10_t1.0_p0.1_c0.10_3")
-    assert a1["pair_breaks"] == 622
+    assert a1["pair_breaks"] == 504
     # D1: births per primary on the main grid (seeds 1-8), max/min over models.
     acc = {}
     for r in recs:
@@ -223,16 +223,16 @@ def test_the_record_matches_the_graded_ct2_numbers():
     for (d, *_), by_m in acc.items():
         v = [n / k for n, k in by_m.values()]
         spread[d].append(max(v) / min(v))
-    assert round(float(np.median(spread["d1"])), 3) == 1.119
-    assert round(float(np.median(spread["d10"])), 3) == 1.224
-    assert round(max(spread["d10"]), 3) == 2.107
+    assert round(float(np.median(spread["d1"])), 3) == 1.078
+    assert round(float(np.median(spread["d10"])), 3) == 1.063
+    assert round(max(spread["d10"]), 3) == 1.458
 
 
 def test_the_readme_example_values(backend):
     r = backend.film_fraction_range(thickness_mm=0.381, trap_pitch_mm=0.5,
                                     trap_coverage=0.25, cu_um=10)
     assert {m: round(v, 3) for m, v in r["values"].items()} == {
-        "tracked": 0.537, "kaplanqp": 0.454, "yelton": 0.437}
+        "tracked": 0.411, "kaplanqp": 0.438, "yelton": 0.434}
     fixed = [round(backend.kernel(thickness_mm=0.381, trap_pitch_mm=0.5,
                                   trap_coverage=0.25,
                                   trap_absorption=a).film_fraction, 3)

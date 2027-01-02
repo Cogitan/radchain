@@ -81,18 +81,17 @@ hx, hy = b.film_hits(n_phonons=200_000, thickness_mm=0.6,
 ```
 
 How much a back-side Cu island absorbs, from its thickness and the phonon energy,
-instead of a hand-set number. **At 1 um of Cu (all three
-models), and for `tracked` at 10 um, these values are too low and the Cu-trap
-kernels below give too many pair breaks: see "The copper traps here are too weak"
-under Known limits.**
+instead of a hand-set number. Values and Cu-trap kernels from 1.2.0 to 1.3.0 made
+the trap too weak: see "Before 1.4.0 the copper traps were too weak" under Known
+limits.
 
 ```python
 from radchain import cu_trap
 r = cu_trap.trap_absorption_range(10.0, 10.0)   # 10 meV phonon, 10 um Cu
 {m: round(p, 3) for m, p in r.values.items()}
-# {'tracked': 0.314, 'kaplanqp': 0.722, 'yelton': 0.734}
+# {'tracked': 0.731, 'kaplanqp': 0.788, 'yelton': 0.795}
 cu_trap.kernel_absorptions(r)
-# {'inside': [0.5], 'nearest': {'tracked': 0.2, 'kaplanqp': 0.5, 'yelton': 0.5},
+# {'inside': [], 'nearest': {'tracked': 0.5, 'kaplanqp': 1.0, 'yelton': 1.0},
 #  'above_ceiling': [1.0]}
 ```
 
@@ -107,7 +106,8 @@ The default cut is 0.36 meV, twice the 180 ueV Al gap that `radchain.phonon`
 uses as the film gap. The G4CMP example's own film has Delta0 176 ueV, so the
 Cu-trap kernels used a cut just below its 2 Delta, 0.3503131 meV. To compare
 `cu_trap` with those kernels, pass `cut_meV=cu_trap.KERNEL_CUT_MEV`. The
-tracked model's agreement with G4CMP was measured at a 0.382 meV cut.
+tracked model's agreement with G4CMP was measured at a 0.382 meV cut, with
+`face="open"` (Known limits).
 
 For Cu islands 1 or 10 um thick, skip the fixed value and use the Cu-trap
 kernels, which have the energy dependence and the returned phonons inside G4CMP:
@@ -118,11 +118,11 @@ hx, hy = b.film_hits(n_phonons=200_000, thickness_mm=0.381, trap_pitch_mm=0.5,
 r = b.film_fraction_range(thickness_mm=0.381, trap_pitch_mm=0.5,
                           trap_coverage=0.25, cu_um=10)
 {m: round(f, 3) for m, f in r["values"].items()}
-# {'tracked': 0.537, 'kaplanqp': 0.454, 'yelton': 0.437}
+# {'tracked': 0.411, 'kaplanqp': 0.438, 'yelton': 0.434}
 ```
 
-Each value has a standard error over runs of about 0.01 to 0.02 (8 runs), so
-`kaplanqp` and `yelton` are not distinguishable at this geometry. `r["n_primaries"]` gives the statistics
+Each value has a standard error over runs of about 0.02 (8 runs), so the three
+models are not distinguishable at this geometry. `r["n_primaries"]` gives the statistics
 behind each value, and `r["geometry"]` gives the geometry used, which matters
 with `nearest=True`.
 
@@ -130,8 +130,8 @@ The film fraction is the share of the strike's phonon energy that breaks pairs
 in the qubit film. At the same geometry the fixed-absorption kernels give 0.645,
 0.517 and 0.393 at absorption 0.2, 0.5 and 1.0 (standard error about 0.015).
 864 of the 900 Cu-trap configurations pool 40 primaries, as do 432 of the 450
-fixed-grid configurations. The 36 at the six geometries of the matched-constant
-test (Known limits) pool 320, eight times the fixed kernels there.
+fixed-grid configurations. The 36 at six strong-trap geometries pool 320, eight times the fixed
+kernels there.
 
 To simulate a geometry that is not in the record, build G4CMP with the patch
 (`g4cmp/README.md`), run `g4cmp/l3_kernel_job.sh` (by default with
@@ -143,10 +143,10 @@ install. The backend loads only the `g_*` (trap grid), `kt_*` (no-trap) and
 must use the same G4CMP settings as its family (die size, housing, film
 pattern; see `scripts/sweeps/run_trap_grid*.sh` and `run_kernel_thickness.sh`),
 because those settings are not recorded in a run. The `c_*` runs used the
-`run_trap_grid.sh` settings (4 mm, plain film, no housing) plus `RAD_TRAP_MODEL`
-and `RAD_TRAP_THICK_UM`, launched through a CT2 variant of the job script that
-is not in this release. The shipped job script refuses a copper model on a
-binary built without `cutrap.patch`.
+`run_trap_grid.sh` settings (4 mm, plain film, no housing) plus `RAD_TRAP_MODEL`,
+`RAD_TRAP_THICK_UM` and the flat Cu face, launched through a variant of the job
+script that is not in this release. The shipped job script refuses a copper model on a
+binary built without `cutrap.patch`, or with the 1.2.0 to 1.3.0 version of it.
 
 ## Phonon backends
 
@@ -206,82 +206,74 @@ it is not part of this repository.
   default `--conv 0.5` a uniform shift adds about 4% detections at 1 MHz and 10%
   at 2 MHz in the surface code here. The paper measured 2% and 5%, in a repetition
   code. `--conv 0.25` is closer.
-- **The copper traps here are too weak (found 2027-01-01, not fixed yet).** All
-  three Cu models let 73.6% of phonons into the copper but every phonon back
-  out. A flat, perfectly bonded face, which is where a figure like 73.6% comes
-  from, would let only about 15% out per try and reflect the rest back into the
-  copper. We added that reflection to a copy of the G4CMP build (not part of
-  this release) and reran six strong-trap geometries (2,304 runs, same seeds).
-  Pair breaks in the film, as a ratio to the shipped kernels:
+- **Before 1.4.0 the copper traps were too weak.** The three Cu models let 73.6%
+  of phonons into the copper and every phonon that reached the face from inside
+  back out, so the two directions did not balance. They now use one flat,
+  perfectly bonded face for both: 79.5% get in and, for phonons spread as in
+  equilibrium, 16.4% get out per try, by angle and type. The rest stay in the
+  copper and can be absorbed. All 9,216 Cu-trap runs were repeated with the same
+  geometries and seeds. Pair breaks in the film, as a ratio to 1.3.0:
 
-  | Model | 1 um Cu | 10 um Cu |
-  |---|---|---|
-  | `tracked` | 0.70 | 0.74 |
-  | `kaplanqp` | 0.79 | 1.00 |
-  | `yelton` | 0.81 | 0.99 |
+  | Model | Cu | median of 150 geometries | six strong-trap geometries, pooled |
+  |---|---|---|---|
+  | `tracked` | 1 um | 0.81 | 0.67 |
+  | `tracked` | 10 um | 0.85 | 0.71 |
+  | `kaplanqp` | 1 um | 0.87 | 0.76 |
+  | `kaplanqp` | 10 um | 0.98 | 0.94 |
+  | `yelton` | 1 um | 0.88 | 0.78 |
+  | `yelton` | 10 um | 0.98 | 0.95 |
 
-  Standard errors are 0.01 or less. So the shipped 1 um kernels, and `tracked`
-  at 10 um, give 23 to 43% more pair breaks than the same models with
-  reflection, averaged over those geometries (about 15 to 59% at single ones),
-  and the values from `cu_trap` at the same settings are too low. At 1 um the
-  shipped three-model range does not cover this: all three averages with
-  reflection fall below its low end. Geometries with less copper should change
-  less; they were not run. `kaplanqp` and `yelton` have no positions inside the
-  copper, so how they reflect is our reading, least certain for `yelton` at 1
-  um. We kept 73.6% going in; a flat face would let in about 79%, which would
-  lower pair breaks a little more (not run). So this brings the flow in and out
-  close to balance, not exactly, and it does not show that real copper has such
-  a face. Chips without Cu traps and the fixed-absorption kernels are not
-  affected. The Cu-trap numbers elsewhere in this README are from the shipped
-  kernels.
-- **In these models no Cu island absorbs more than 0.736 of a phonon on
-  average**, the Si-to-Cu acoustic-mismatch transmission (Yelton et al. 2024,
-  Table I), so the absorption-1.0 kernels overstate a Cu trap modelled this way.
-  `cu_trap` gives absorption from Cu thickness and phonon energy in three
-  models that disagree by up to about 2.3x on thick Cu between 0.4 and 10 meV,
-  and by more at higher energies. For a 10 meV phonon into 10 um the tracked
-  model gives 0.31: its quasiparticles keep their birth depth, as in G4CMP. The
-  stock KaplanQP escape rule (G4CMP's `G4CMPKaplanQP` at zero gap,
-  reimplemented here) gives 0.72, and Yelton's equations as printed give 0.73.
-  None is validated against measured data, and no open measurement picks one.
-  The tracked model agreed with G4CMP runs to within 0.02 at 1 and 10 um, 0.4 to
-  10 meV. Other thicknesses and energies are not compared with G4CMP.
+  The pooled ratios have standard errors of 0.006 to 0.012. So by these models the
+  older kernels gave 5 to 50% too many pair breaks pooled over those six, and up to
+  about twice as many at single geometries (`tracked`, 1 um). Low coverage is not
+  always safe: at 5% coverage the excess was at most about 8% at each island pitch up
+  to 2 mm, but 3 to 45% at 4 mm pitch. The six are 0.2, 0.381 and 1.0 mm dies with
+  islands at 0.5 mm pitch and 50% coverage or 0.25 mm pitch and 75% coverage.
+  Redo any result that used a Cu trap from 1.2.0 to 1.3.0. `cu_trap` still gives
+  the old behaviour with `face="open"`; the old kernels are in release 1.3.0. Chips without Cu traps and the fixed-absorption
+  kernels are not affected.
+- **The flat copper face is an assumption, not a measurement.** Nothing here shows
+  that real copper, with its grains and rough faces, behaves this way.
+  `kaplanqp` and `yelton` have no positions inside the copper, so how a refused
+  phonon carries on is our reading. `kaplanqp` also draws its own, steeper angles
+  and gets out 25 to 49% of the time per try (0.5 to 36.9 meV, 1 and 10 um);
+  at 16.4% its 1 um trap would be stronger. A change of phonon type at the face is left out.
+- **In these models no Cu island absorbs more than 0.795 of a phonon on
+  average**, the flat-face chance of getting into the Cu (constants of La Magna
+  and Catelani, arXiv:2607.13870, Table 1), so the absorption-1.0 kernels overstate
+  a Cu trap modelled this way. `cu_trap` gives absorption from Cu thickness and
+  phonon energy in three models. At 1 and 10 um they differ by up to about 1.2x at
+  the energies checked (0.4 to 36.9 meV); before 1.4.0 it was up to about 3.5x.
+  Thinner Cu spreads more: about 1.6x at 0.3 um and 2.2x at 0.1 um. Close agreement between models does not make them right: they share the
+  same face. None is validated against measured data, and no open measurement
+  picks one. With `face="open"` the tracked model agreed with G4CMP runs to within
+  0.02 at 1 and 10 um, 0.4 to 10 meV. The cascade with the flat face has not been
+  compared with G4CMP's own tracked quasiparticles.
 - **The Cu-trap kernels (`trap_model`, `cu_um`) exist at 1 and 10 um only**, at
   the 150 trap geometries of the fixed grid, on the same 4 mm plain-film die.
   radchain's implementations of the three models are built into the G4CMP trap
   boundary, and phonons the Cu sends back at or above the film's pair-breaking
   cut are tracked through the chip. Lower-energy returns are dropped, because
   they cannot break pairs in the film (argued from the code, not tested). Only
-  Cu is modelled. Births spread across the models by a
-  median 1.12x at 1 um and 1.22x at 10 um (up to 2.1x), and no open measurement
-  picks a model, so use `film_fraction_range` and quote the range.
-- **One fixed absorption does not stand in for a 1 um Cu trap under `tracked`
-  or `kaplanqp`**, even when it is set to the absorption the Cu trap itself gave
-  on that geometry's trap hits. The test is the ratio R of births with the
-  matched constant to births with the Cu trap, pooled over six strong-trap
-  geometries on the 4 mm plain-film die (36.9 meV primary phonons, 5 per run):
-  - `tracked` and `kaplanqp` at 1 um: R 0.91 and 0.90, each with a standard
-    error of 0.01, so about 10% fewer births (the constant differs from the Cu
-    trap);
-  - `yelton` at 1 um (R 0.92) and `tracked` at 10 um (R 0.95): unresolved;
-  - `kaplanqp` and `yelton` at 10 um: R 1.00 and 0.99, so the constant agrees.
-
-  AGREE needs |R - 1| plus 2 standard errors to be within 5%, and DIFFER
-  needs |R - 1| minus 3 standard errors above 5%. At the standard errors
-  obtained (0.008 to 0.014) that is R within about 2.3 to 3.4% of 1 for AGREE,
-  and more than about 7.4 to 9% from 1 for DIFFER. Cells in between are
-  unresolved. For a Cu trap, use the Cu-trap kernels instead of a
-  `trap_absorption` value.
-  The cause of the 1 um gap was not isolated, and other geometries were not
-  tested.
+  Cu is modelled. Births spread across the models by a median 1.08x at 1 um and
+  1.06x at 10 um (up to 1.6x). Part of that is sampling noise, since most
+  geometries have 8 runs; pooled over the six geometries with 64 runs the spread
+  is 1.17x and 1.05x. Use `film_fraction_range` and quote the range.
+- **Whether one fixed absorption can stand in for a Cu trap is not tested on the
+  current kernels.** On the 1.2.0 to 1.3.0 ones it could not at 1 um under
+  `tracked` or `kaplanqp`, even when set to the absorption the Cu trap itself gave
+  on that geometry's trap hits: the fixed value gave about 10% fewer births over
+  six strong-trap geometries (ratios 0.91 and 0.90, standard error 0.01). `yelton`
+  at 1 um (0.92) and `tracked` at 10 um (0.95) were unresolved, and `kaplanqp` and
+  `yelton` at 10 um agreed (1.00 and 0.99). For a Cu trap, use the Cu-trap kernels
+  instead of a `trap_absorption` value.
 - **G4CMP's superconducting rate tables stop at 60 film gaps** (10.56 meV in
   the 176 ueV Al film), and above that G4CMP uses the 60-gap rate. The Cu-trap
-  runs inject 36.9 meV phonons. Rerunning the six matched-constant geometries
-  with the tables extended to 250 gaps (4,608 runs, same seeds) gave 2 to 6%
-  fewer births with the Cu trap. It moved every R above by less than 1.4
-  standard errors and left all six verdicts unchanged. So absolute birth counts
-  in the shipped kernels carry about a 2 to 6% uncertainty from the tables,
-  measured at those six geometries only. The extended-table library is not
+  runs inject 36.9 meV phonons. With the 1.2.0 to 1.3.0 Cu traps, rerunning six
+  strong-trap geometries with the tables extended to 250 gaps (4,608 runs, same
+  seeds) gave 2 to 6% fewer births and left the six comparisons above unchanged. So
+  absolute birth counts in the shipped kernels carry an uncertainty of about that
+  size from the tables. It was not measured again for the current Cu traps. The extended-table library is not
   part of this release.
 - **The trap grid was simulated on a 4 mm die** with a plain film and no
   housing, so those kernels stop near 2 mm from the strike. The no-trap kernels
@@ -372,7 +364,7 @@ it is not part of this repository.
   for strikes near the edge of a larger die the outer geometry is approximate.
 - Some docstrings mention pre-registered tests and earlier file locations from
   the research history. Those records, including the CT2, Y1 and Y1b checks
-  behind 1.2.0, are not part of this release. The paper below covers the
+  behind 1.2.0 and the flat-face checks behind 1.4.0, are not part of this release. The paper below covers the
   published results.
 
 ## Data not in git
@@ -420,6 +412,20 @@ writes the 1.2.0 format, under a name ending in `_shiftonly` unless you give a
 
 ## Status
 
+1.4.0: the copper traps now reflect phonons back into the copper (Known limits).
+**Cu-trap results from 1.2.0 to 1.3.0 have too many pair breaks** by these models:
+5 to 50% pooled over six strong-trap geometries, up to about twice as many at single
+ones. The `c_*` record was simulated again (9,216 runs, same geometries and
+seeds), so `film_hits(..., trap_model=, cu_um=)` and `film_fraction_range` return new
+numbers. `cu_trap` functions take `face`: `"flat"` (new default) or `"open"` (the old
+behaviour, same numbers for the same seed). The constant `cu_trap.P_SI_CU` is now
+0.795; the old 0.736 is `P_SI_CU_OPEN`. `g4cmp/cutrap.patch` has the same switch as
+`RAD_CU_FACE` and needs the table `g4cmp/cu_face.csv`; `l3_kernel_job.sh` refuses a
+build made with the older patch. If you added your own `c_*` runs, simulate them again:
+a run does not record which face it used. Result files from
+`rad_pfail_physics.py --trap-model` now record the face (`cu_face`), and older ones are
+neither replaced without `--overwrite` nor merged with new parts. No change to the fixed-absorption or no-trap
+kernels, the footprint, detection, energy loss or K.
 1.3.0: the energy-loss burst after a hit is part of the failure per event, on by
 default, at three strengths to be quoted together (`energy_loss.py`, Known limits).
 **Failure per hit from earlier versions is far too low.** `rad_pfail_physics.py` runs both a Z and an
@@ -471,8 +477,7 @@ no longer passes a threshold that cannot fail; the job script refuses missing or
 arguments; `analysis/fetch_data.py`; matplotlib dropped from `[analysis]`. 1.0.1 added
 the citation files. The interfaces above (`phonon.get_backend`, `film_hits`,
 `register_backend`, the `radchain.phonon_backends` entry point) are kept stable
-within 1.x. Apart from the copper exit reflection, the limits listed above are open
-questions, not bugs scheduled for a fix.
+within 1.x. The limits listed above are open questions, not bugs scheduled for a fix.
 
 ## License
 
