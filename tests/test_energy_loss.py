@@ -330,24 +330,60 @@ def test_parts_with_and_without_energy_loss_do_not_merge(tmp_path, monkeypatch):
     assert len(json.loads(own.read_text())["events"]) == 2
 
 
-def test_fetching_keeps_your_own_results(tmp_path):
+def test_fetching_puts_version_3_beside_your_own_results(results, tmp_path, capsys):
+    import zipfile
+    fd = pytest.importorskip("fetch_data")
+    res = tmp_path / "results"
+    old = json.loads((res / "rad_pfail_old.json").read_text())
+    z = tmp_path / "curves.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        for k, c in enumerate((*fd.STRENGTHS, "shift", "lowz"), 1):
+            r = dict(old, events=[dict(e, f_burst=e["f_burst"] * k / 10, f_burst_raw=0.0) for e in old["events"]])
+            f.writestr(f"{fd.TOP}v3/curves/{c}/results/rad_pfail_p.json", json.dumps(r))
+            f.writestr(f"{fd.TOP}v3/curves/{c}/results/rad_code_block.json", "{}")
+    assert fd.unpack_curves(str(z), str(tmp_path)) == 3
+    assert sorted(p.name for p in (res / "paper_v3").iterdir()) == ["c35", "high", "low"]
+    c = results.loss_curves("p")
+    assert "leaves out" not in capsys.readouterr().out
+    assert list(c) == [f"p [paper version 3, {n}]" for n in fd.STRENGTHS] and all(v[2] for v in c.values())
+    e = np.array([400.0])
+    low, mid, high = (v[0](e)[0] for v in c.values())
+    assert mid == pytest.approx(2 * low) and high == pytest.approx(3 * low)
+    (res / "rad_pfail_p.json").write_text((res / "rad_pfail_new.json").read_text())
+    assert list(results.loss_curves("p")) == ["p [weak]", "p [long]"]       # your own result comes first
+    (res / "rad_pfail_p.json").unlink()
+    (res / "paper_v3" / "high" / "rad_pfail_p.json").unlink()
+    with pytest.raises(SystemExit, match="--curves-only"):
+        results.loss_curves("p")                # never fewer than three strengths
+
+
+def test_fetching_sets_the_version_1_curves_aside(tmp_path):
     import zipfile
     fd = pytest.importorskip("fetch_data")
     z = tmp_path / "r.zip"
     with zipfile.ZipFile(z, "w") as f:
-        for n in ("mine", "other"):
-            f.writestr(f"{fd.TOP}bench/results/rad_pfail_{n}.json", '{"events": []}')
-    (tmp_path / "results").mkdir()
-    mine = tmp_path / "results" / "rad_pfail_mine.json"
-    mine.write_text('{"energy_loss": {}}')
-    assert fd.unpack(str(z), str(tmp_path)) == (0, 1)
-    mine.write_text('{"energy_lo')            # damaged: replaced, not a crash
-    assert fd.unpack(str(z), str(tmp_path)) == (0, 2) and json.loads(mine.read_text()) == {"events": []}
-    mine.write_text('{"energy_loss": {}}')
-    fd.unpack(str(z), str(tmp_path))
-    mine.write_text('{"events": [{"f_burst_raw": 0.1}]}')     # a version 3 curve is kept too
-    fd.unpack(str(z), str(tmp_path))
-    assert "f_burst_raw" in mine.read_text() and (tmp_path / "results" / "rad_pfail_other.json").exists()
+        f.writestr(f"{fd.TOP}bench/rad_data/block/X1_muon_1.json", "{}")
+        f.writestr(f"{fd.TOP}bench/rad_data/../../../out.json", "{}")
+    res = tmp_path / "d" / "results"
+    res.mkdir(parents=True)
+    v1 = {"seconds": 12.5, "events": [{"e_keV": 50.0, "f_burst": 0.1}]}
+    v3 = {"seconds": 12.5, "events": [{"e_keV": 50.0, "f_burst": 0.2, "f_burst_raw": 0.19}]}
+    (res / "paper_v3" / "low").mkdir(parents=True)
+    for name, old in (("same", v1), ("mine", dict(v1, seconds=13.0)), ("copied", v3)):
+        (res / "rad_pfail_{}.json".format(name)).write_text(json.dumps(old))
+        (res / "paper_v3" / "low" / "rad_pfail_{}.json".format(name)).write_text(json.dumps(v3))
+    (res / "paper_v3" / "low" / "rad_pfail_absent.json").write_text(json.dumps(v3))
+    with pytest.raises(SystemExit, match="refusing"):
+        fd.unpack_deposits(str(z), str(tmp_path / "d"))
+    with zipfile.ZipFile(z) as f, zipfile.ZipFile(tmp_path / "ok.zip", "w") as g:
+        for i in f.namelist():
+            if ".." not in i:
+                g.writestr(i, f.read(i))
+    assert fd.unpack_deposits(str(tmp_path / "ok.zip"), str(tmp_path / "d")) == 1
+    assert fd.set_version_1_aside(str(tmp_path / "d")) == 1 and fd.set_version_1_aside(str(tmp_path / "d")) == 0
+    assert not (res / "rad_pfail_same.json").exists() and (res / "paper_v1" / "rad_pfail_same.json").exists()
+    assert (res / "rad_pfail_mine.json").exists() and (res / "rad_pfail_copied.json").exists()
+    assert (tmp_path / "d" / "rad_data" / "block" / "X1_muon_1.json").exists()
 
 
 def test_a_source_that_was_not_run_is_empty(tmp_path, monkeypatch, capsys):
@@ -400,6 +436,21 @@ def test_command_line(cli, capsys):
     from radchain import qp_shift
     again = cli("--k", str(qp_shift.K_WILLOW_KHZ_PER_KEV), "--seed", "4", "--tag", "b")["rad_pfail_b.json"]
     assert again["energy_loss"] == new["energy_loss"] and again["events"] != new["events"]
+
+
+def test_a_patch_wider_than_the_die_is_called_out(capsys, monkeypatch):
+    class Stop(Exception):
+        pass
+
+    def stop(*a, **k):
+        raise Stop
+    monkeypatch.setattr(pf, "refuse_other_settings", stop)
+    for d, n in ((7, None), (9, 48), (11, 128)):
+        monkeypatch.setattr(sys, "argv", ["rad_pfail_physics.py", "--d", str(d)])
+        with pytest.raises(Stop):
+            pf.main()
+        out = capsys.readouterr().out
+        assert (f"{n} of the" in out) if n else ("outside" not in out)
 
 
 def test_old_cu_trap_results_are_not_replaced_or_merged(cli, tmp_path, monkeypatch):

@@ -2,7 +2,7 @@
 
 The chain needs one thing from phonon transport: for a strike at the origin,
 where in the qubit film the deposited energy ends up breaking Cooper pairs.
-Every downstream stage (`qubit_footprint`, `analysis/rad_pfail_physics.py`)
+Every downstream stage (`qubit_footprint`, `analysis.rad_pfail_physics`)
 consumes that as a cloud of hit positions ``(hx, hy)`` normalised by
 ``n_phonons``, so that a strike depositing ``E`` keV gives a region the energy
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "radchain"
-version = "1.4.0"
+version = "1.5.0"
 description = "End-to-end radiation -> phonon -> quasiparticle -> logical-error simulation for superconducting qubit chips"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -19,6 +19,9 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = ["numpy>=1.26", "scipy>=1.11"]
+
+[project.scripts]
+radchain = "radchain.chain:main"
 
 [project.urls]
 Homepage = "https://github.com/Cogitan/radchain"

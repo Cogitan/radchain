@@ -2,31 +2,54 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24570012.svg)](https://doi.org/10.5281/zenodo.24570012)
 
-`radchain` is an open, end-to-end simulation of how ionising radiation turns into
-correlated errors on a superconducting quantum processor:
+`radchain` follows a cosmic ray or gamma ray from the moment it hits a
+superconducting quantum chip to the moment an error-corrected qubit is lost. You
+describe the chip, and it shows what one hit does at every step:
 
 ```
- environment / cosmic rays          Geant4             energy deposited per event
-            │                                          per die (keV, position)
-            ▼
- deposit ──► phonon transport       G4CMP              where pair-breaking lands
-            │                                          around the strike
-            ▼
- quasiparticles ──► qubit shift     analytic           per-qubit frequency shift,
-            │       and recovery    (published eqs.)   recovery over time
-            ▼
- burst errors ──► decoder           Stim + PyMatching  logical failure per event
-                                                       (shift and energy loss),
-                                                       erasure / code-block analysis
+ 1  hit            how much energy a particle leaves in the chip       Geant4
+        │
+ 2  spread         where that energy travels and breaks electron       G4CMP
+        │          pairs, and how much back-side copper soaks up
+ 3  qubits         how far each qubit's frequency moves, how fast      published equations
+        │          it recovers, and the extra energy loss
+ 4  logical qubit  the chance that the error-corrected qubit is lost   Stim + PyMatching
+        │
+ 5  several chips  how often one particle takes out two chips of a     erasure analysis
+                   code spread over several
 ```
+
+Use one stage on its own, or stages 1 to 4 in one call. Stage 5 works on the paper's
+loss curves, or on ones you make (Several chips, below).
 
 Every stage is physics you can run and change. Nothing in the default chain is
 fitted to a target except where it says so, and every place it is says what it
 was fitted to.
 
+## What you can ask it
+
+| Question | How |
+|---|---|
+| Does this chip design lose its logical qubit less often per hit than that one? | `chain.compare(a, b)`, or `radchain --against-weakest ...` |
+| What does one hit do to my chip, from start to finish? | `chain.run(design)`, or `radchain ...` |
+| How much energy does a muon or a gamma leave in a chip this thick? | `env_grid.spectrum("silicon", "muon", 0.381)` |
+| Where does the energy land, and how much does copper on the back soak up? | `phonon.get_backend().film_hits(...)`, `cu_trap` |
+| How many qubits does a hit disturb? | `qubit_footprint` |
+| If a code is spread over several chips, how often does one particle take out two? | `python -m radchain.analysis.rad_code_block` |
+| How often do hits come? | `rate_crosscheck` |
+
+**What it is good for:** comparing designs before anyone builds them: chip
+thickness, copper on the back, spacing between chips. Even there, no measurement
+has checked which design comes out ahead.
+
+**What it is not good for:** the failure rate of a real chip. The response is
+fitted to one device, Google's Willow, and does not carry over to others as it is.
+No published measurement checks the loss per hit. Read a difference between two designs, not an
+absolute number, and quote the three energy-loss strengths as a range.
+
 ## What is in here
 
-| Stage | Code | Needs |
+| Stage | Code (in `src/radchain/` unless a path is given) | Needs |
 |---|---|---|
 | Radiation transport: cryostat, die stacks, chip arrays, carriers, muon/gamma/species sources | `src/radchain/geant4/g4_*.py` | `geant4_pybind` |
 | Cached deposition spectra (Si, sapphire; several thicknesses) and thickness interpolation | `src/radchain/data/env*`, `env_grid.py` | none |
@@ -41,6 +64,7 @@ was fitted to.
 | Energy-loss (T1) burst after a hit, fitted to arXiv:2506.18228 (App. D), at three strengths | `energy_loss.py` | none |
 | Recovery: recombination (no traps) and trapping regimes | `recovery_google2025.py`, `qp_recovery.py` | none |
 | Burst rate cross-checks, second-device test (Li et al., Nat. Commun. 16, 4677 (2025), arXiv:2402.04245) | `rate_crosscheck.py`, `device2_li2025.py` | none |
+| One design through every stage, and two designs under the same hits | `chain.py` (the `radchain` command) | `stim`, `pymatching` |
 | Logical failure per event: surface-code memory under the burst, decoded | `analysis/rad_pfail_physics.py` | `stim`, `pymatching` |
 | Cross-chip erasure, code blocks, erasure policies, bootstrap intervals | `analysis/rad_*.py` | per-event deposit data and `rad_pfail_*` results (below) |
 | The sweep launchers that produced the data | `scripts/sweeps/` | WSL/Linux, Geant4 |
@@ -51,20 +75,115 @@ was fitted to.
 pip install "radchain[analysis]"
 ```
 
-or, to run the tests, the analysis scripts and the sweeps, from a clone:
+### From a hit to the logical qubit
+
+Does 10 um of copper over half of the back help, against almost no copper, when a
+hit leaves 1 MeV in the chip? About three minutes with four processes:
+
+```bash
+radchain --trap-pitch 0.5 --trap-coverage 0.5 --trap-model kaplanqp --cu-um 10 --against-weakest
+```
+
+```
+A: 0.381 mm chip, traps of absorption 0.2, 5% of the back, 0.5 mm pitch
+B: 0.381 mm chip, 10 um copper (kaplanqp), 50% of the back, 0.5 mm pitch
+  the same 20 hits on both, anywhere on a 12 mm die: 1000 keV each
+  logical qubit of distance 5, 49 qubits, 8.1 mm across
+
+                                                            A                B              B - A
+  energy that breaks pairs in the film                    71%              29%
+  qubits shifted by over 1 MHz, median                    5.5                1
+  loss, frequency shift alone                +0.095 +- 0.024 +0.046 +- 0.024 -0.049 +- 0.034  not resolved
+  loss, with energy loss, weak               +0.267 +- 0.061 +0.146 +- 0.038 -0.121 +- 0.030
+  loss, with energy loss, short              +0.312 +- 0.065 +0.187 +- 0.045 -0.125 +- 0.029
+  loss, with energy loss, long               +0.415 +- 0.080 +0.271 +- 0.064 -0.144 +- 0.029
+  Quote the three energy-loss strengths as a range: no measurement checks the loss per hit.
+  A value within about 2 standard errors (+-) of 0 is not resolved; more hits or shots narrow it.
+  +- leaves out the sampling error of the G4CMP record (typically 0.02 in the share of energy that
+  breaks pairs). It is the same for every hit, so more hits do not reduce it.
+```
+
+The same from Python:
+
+```python
+from radchain import chain
+
+if __name__ == "__main__":                       # needed for workers > 1
+    copper = chain.Design(thickness_mm=0.381, trap_pitch_mm=0.5, trap_coverage=0.5,
+                          trap_model="kaplanqp", cu_um=10)
+    result = chain.compare(chain.weakest_copper(0.381), copper, hit=1000, workers=4)
+    print(result)
+    result.difference("short")                   # (B - A, standard error)
+    result.b.rows                                # every hit, every stage
+```
+
+`hit` is the energy left in the chip in keV, or `"muon"`, `"gamma-lines"` or
+`"gamma-flat"` to draw from that source's spectrum at the chip's thickness. Those draws
+include the many weak hits that do nothing, so they need more hits. No measurement
+picks one of the three copper models (`tracked`, `kaplanqp`, `yelton`), and all three assume
+a flat copper face: run all three and quote the range.
+
+The chip must be one that was simulated: thickness 0.1, 0.2, 0.381, 0.6 or 1.0 mm; trap
+pitch 0.1, 0.25, 0.5, 1, 2 or 4 mm; coverage 0.05, 0.1, 0.25, 0.5 or 0.75; and either a fixed
+absorption of 0.2, 0.5 or 1.0, or a copper model with 1 or 10 um. `nearest=True`
+(`--nearest`) takes the closest one and says which.
+
+**Do not compare copper with no copper.** The simulations without copper used a
+different die (8 mm with its housing, against 4 mm without one), so part of any
+difference is the die. At 0.381 mm the two agree on how much energy breaks pairs (73%
+against 71 to 75% for the weakest copper, 5% coverage at absorption 0.2, except at 4 mm pitch), but not on
+where: 66% of it lands within 1.9 mm of the hit without copper, and 84 to 86% with.
+Compare with `chain.weakest_copper(thickness, pitch)` instead. `compare` prints a
+note when two designs are not on equal terms. At 4 mm pitch the simulated die holds
+a single island, right under the hit, so do not set it against other pitches either.
+
+For long runs, other assumptions or a whole energy range, use the stage itself:
+
+```bash
+python -m radchain.analysis.rad_pfail_physics --d 5 --events 50 --shots 500 --workers 4   # a few minutes
+```
+
+It prints the chance that a hit destroys the logical qubit, per
+deposit range, with standard errors: from the frequency shift alone, and with the
+energy loss at three strengths. Quote all three. At d = 5 the base error over the
+window is large, so with 500 shots small values are not resolved.
+
+### Several chips
+
+```bash
+python -m radchain.analysis.fetch_data           # the paper's data, 281 MB (1.3 GB unpacked)
+python -m radchain.analysis.rad_code_block
+```
+
+This compares a code spread over five chips that sit 1 mm apart on one carrier (`X1`)
+with the same five chips in separate boxes 50 mm apart (`XQ50`). With the paper's loss curves
+at conversion 0.5 with an echo, one particle takes out two chips about 50 to 60 times less often in separate boxes.
+For your own design, make a loss curve and name it. At distance 7 this takes hours and about
+1.5 GB per worker:
+
+```bash
+python -m radchain.analysis.rad_pfail_physics --d 7 --tag mine --trap-pitch 0.5 --trap-coverage 0.5 --trap-model kaplanqp --cu-um 10
+python -m radchain.analysis.rad_code_block --tags mine
+```
+
+Results and data go to `radchain-work/` in the current folder; set `RADCHAIN_WORK`
+to keep them elsewhere. In a clone they go to `analysis/`, as before.
+
+### Single stages
+
+To run the tests and the sweeps, work from a clone:
 
 ```bash
 git clone https://github.com/Cogitan/radchain && cd radchain
 pip install -e ".[analysis,test]"
 pytest
-python -m radchain.qubit_footprint          # Willow-class footprint on G4CMP kernels (~2 min)
-python analysis/rad_pfail_physics.py --d 5 --events 50 --shots 500 --workers 4   # a few minutes
 ```
 
-The last script prints the chance that a hit destroys the logical qubit, per
-deposit range, with standard errors: from the frequency shift alone, and with the
-energy loss at three strengths. Quote all three. At d = 5 the base error over the
-window is large, so with 500 shots small values are not resolved.
+The Willow-class footprint on the G4CMP kernels (about 2 minutes):
+
+```bash
+python -m radchain.qubit_footprint
+```
 
 In the footprint table, the last column names the fixed band(s) a row fails
 ("size", "large", "both"), or PASS. The bands are set in `qubit_footprint.py`; the
@@ -362,6 +481,11 @@ it is not part of this repository.
   ones.
 - The no-trap kernels include reflection at the simulated 8 mm die's edge, so
   for strikes near the edge of a larger die the outer geometry is approximate.
+- **The logical-qubit stage uses a 12 mm die, and a patch above distance 7 does
+  not fit on it.** At distance 9, 48 of the 161 qubits lie outside the die and never
+  feel a hit; at distance 11, 128 of 241. `chain.run` refuses these and
+  `rad_pfail_physics` prints a warning. The paper's distance-11 curves were made
+  this way. How much it changes them is not known.
 - Some docstrings mention pre-registered tests and earlier file locations from
   the research history. Those records, including the CT2, Y1 and Y1b checks
   behind 1.2.0 and the flat-face checks behind 1.4.0, are not part of this release. The paper below covers the
@@ -371,27 +495,29 @@ it is not part of this repository.
 
 The per-event Geant4 deposit files used by the erasure and code-block analysis
 (about 1.3 GB, `bench/rad_data/` in the data record of the paper below) are not
-in git. `python analysis/fetch_data.py` downloads the record (280 MB), checks it and
-unpacks them into `analysis/rad_data/`, with the paper's P_fail results in
-`analysis/results/`. The sweep
+in git. `python -m radchain.analysis.fetch_data` downloads the record (281 MB), checks it and
+unpacks the deposits into `rad_data/` and the paper's loss curves into
+`results/paper_v3/`. `--curves-only` fetches just the curves (1.5 MB). Both folders
+are in `analysis/` in a clone, in `radchain-work/` in the current folder otherwise, or
+wherever `RADCHAIN_WORK` points. The sweep
 scripts take `RADCHAIN_REPO` (this repository), `RADCHAIN_DATA` (where to write
 deposits) and `RADCHAIN_PY` (a Python with `geant4_pybind`).
 
-`rad_apply_perase.py` and the scripts built on it (`rad_code_block`,
+`rad_apply_perase` and the scripts built on it (`rad_code_block`,
 `rad_erasure_policy`, `rad_policy_threshold`, `rad_block_bootstrap`) also read
-`analysis/results/rad_pfail_<tag>.json` for tags `d7_conv0.25_echo`,
+loss curves, `results/rad_pfail_<tag>.json`, for tags `d7_conv0.25_echo`,
 `d7_conv0.5_echo`, `d7_conv1.0_echo` and `d7_conv0.5_noecho` (plus d5/d11 for
-`--distance`). Produce them with `rad_pfail_physics.py --d 7 --conv ... [--noecho]`
-(hours each at the default 150 events x 1000 shots), or use the paper's, which
-`analysis/fetch_data.py` puts in place. The paper's were made with Cogitan's own
+`--distance`). Produce them with `rad_pfail_physics --d 7 --conv ... [--noecho]`
+(hours each at the default 150 events x 1000 shots). For a tag you have not
+produced, the scripts use the paper's fetched curves, at its three energy-loss
+strengths (`low`, `c35`, `high`), and say so. Those were made with Cogitan's own
 transport model, which is not in this repository, so they will not match runs
-on the shipped backend. **They come from version 1.0 of the data record and leave
-out the energy loss (Known limits); version 3 of the paper replaces them.**
-The scripts still read them, with a warning and with the old base-error formula
-(Status, below), and `fetch_data.py` never replaces a result of yours that includes
-the energy loss. The scripts also read the version 3 curves
-(`v3/curves/<strength>/results/` in the newer version of the data record): copy one
-strength at a time into `analysis/results/`.
+on the shipped backend.
+
+Before 1.5.0 `fetch_data` got the curves of version 1 of the record, which leave out the
+energy loss and are far too low. Fetching again, `--curves-only` included, moves those to
+`results/paper_v1/`. A curve of your own without the energy loss is still read, with a
+warning and the old base-error formula (Status, below).
 
 A result file made with the energy loss holds `p_loss` for every event at
 `off` (shift only), `weak`, `short` and `long`, and the scripts above run all
@@ -412,6 +538,14 @@ writes the 1.2.0 format, under a name ending in `_shiftonly` unless you give a
 
 ## Status
 
+1.5.0: from the hit to the logical qubit in one call, and every stage in the install. New: `radchain.chain` and the
+`radchain` command run one design from the hit to the logical qubit, or two designs
+under the same hits. The scripts for the logical qubit and for several chips moved into
+the package as `radchain.analysis`, so `pip install` includes them; the old
+`python analysis/<name>.py` commands and module imports still work from a clone. `fetch_data` now gets
+version 3 of the paper's results, which include the energy loss, and the scripts run its three strengths
+together; run it again if you fetched before. New warnings: a patch wider than the die,
+and comparing copper with no copper. No change to any number the earlier stages give.
 1.4.0: the copper traps now reflect phonons back into the copper (Known limits).
 **Cu-trap results from 1.2.0 to 1.3.0 have too many pair breaks** by these models:
 5 to 50% pooled over six strong-trap geometries, up to about twice as many at single
